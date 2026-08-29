@@ -680,31 +680,80 @@ async function mountPlayer(videoId, boxId){
 }
 function stopWatch(){ if(watchTimer){ clearInterval(watchTimer); watchTimer=null; } }
 
-/* plays [from,to] then stops. onEnd fires once. */
+/* plays [from,to] then stops. onEnd fires once, with false if the line never
+   got cued and so was never actually heard. */
 function playSegment(from, to, onEnd){
   stopWatch();
-  const end = () => { stopWatch(); try{ player && player.pauseVideo(); }catch(e){} onEnd && onEnd(); };
-  if(!player) return void (onEnd && onEnd());   // else the wrap pulses "playing" forever
+  let dead = false;
+  const end = (ok) => {
+    if(dead) return;                            // end() can be reached twice on a bad cue
+    dead = true; stopWatch();
+    try{ player && player.pauseVideo(); }catch(e){}
+    onEnd && onEnd(ok !== false);
+  };
+  if(!player) return void (onEnd && onEnd(false));   // else the wrap pulses "playing" forever
+  if(!isFinite(from)) return void end(false);        // a line nobody ever timed
   from = Math.max(0, from);
   if(!(to > from)) to = from + SEG_MIN;         // two stamps on the same beat
 
   /* seekTo is a request, not an arrival. Until it lands getCurrentTime() still
-     reports where we were, and where we were is the end of the line we just
-     played — already past `to`, so the watcher would stop the segment before a
-     note of it came out. Replaying a line did nothing at all when that raced.
-     So: hold off until the clock reads somewhere inside the segment, and give
-     up holding off after a moment in case it never quite does. */
-  let landed = false;
-  const patience = Date.now() + 2000;
-  try{ player.seekTo(from, true); player.playVideo(); }catch(e){ return void end(); }
+     reports where we were, and where we were is somewhere else in the song. We
+     used to seek, start playing, and wait up to two seconds for the clock to
+     turn up inside the segment — then carry on regardless. When the seek was
+     slow, "carry on regardless" meant the dictation played one part of the song
+     while the sheet asked about another. You cannot hear that mistake; it only
+     shows up as a score you did not deserve, which is the worst way for this
+     app to be wrong.
+
+     So the video stays paused until the seek is answered, and a seek counts as
+     answered only when the clock reads near where we aimed — not merely
+     somewhere inside the segment, because after a repeat the position we are
+     trying to leave is already inside it, which is exactly how a pending seek
+     used to pass for an arrival. Unanswered, we ask again; still unanswered, we
+     stop and say so. Silence you can retry beats audio that quietly costs you
+     the line.
+
+     Asking again is a last resort, not a heartbeat: every seekTo restarts the
+     buffering, so a quick retry loop will keep a genuinely slow seek from ever
+     arriving — it reads as "unanswered" only because we kept interrupting it.
+     Waiting costs nothing here, because nothing is playing while we wait.
+
+     A player that has not started yet is the one case with no stale position to
+     leak, and seeking it while paused may never move the clock at all — so
+     there we do the old thing, and it is safe there. */
+  const CUE_NEAR = 1.2, CUE_RETRY = 1400, CUE_TRIES = 3;
+  let landed = false, tries = 0, asked = 0;
+
+  const cue = () => {
+    tries++; asked = Date.now();
+    try{
+      const st = player.getPlayerState ? player.getPlayerState() : -1;
+      if(st === 1 || st === 2 || st === 3){       // playing, paused, buffering
+        player.pauseVideo(); player.seekTo(from, true);
+      } else {                                    // unstarted, cued, ended
+        player.seekTo(from, true); player.playVideo(); landed = true;
+      }
+    }catch(e){ end(false); }
+  };
+  cue();
+  if(dead) return;                               // the very first cue threw
 
   watchTimer = setInterval(()=>{
     let t; try{ t = player.getCurrentTime(); }catch(e){ return; }
     if(!landed){
-      if(!(t >= from - 0.35 && t < to) && Date.now() < patience) return;
-      landed = true;
+      if(t >= from - 0.35 && t < from + CUE_NEAR){
+        landed = true;
+        try{ player.playVideo(); }catch(e){ return void end(false); }
+      } else if(Date.now() - asked >= CUE_RETRY){
+        if(tries >= CUE_TRIES){
+          toast("Could not cue that line — try Repeat");
+          return void end(false);
+        }
+        cue();
+      }
+      return;
     }
-    if(t >= to) end();
+    if(t >= to) end(true);
   }, 60);
 }
 function stopAll(){
@@ -1349,19 +1398,28 @@ function paintPips(){
 }
 function playCurrent(){
   const S=SESSION, s=S.song, i=S.i;
-  if(S.heard && S.repeats<=0){ toast("No repeats left for this song"); return; }
-  if(S.heard) { S.repeats--; paintPips(); }
+  const charged = S.heard;                  // the first listen of a line is free
+  if(charged && S.repeats<=0){ toast("No repeats left for this song"); return; }
+  if(charged) { S.repeats--; paintPips(); }
   S.heard = true;
   const wrap=document.querySelector(".player-wrap"); wrap && wrap.classList.add("playing");
-  const done = () => { wrap && wrap.classList.remove("playing"); };
+  const label = () => {
+    const lbl=document.getElementById("playLabel");
+    if(lbl) lbl.textContent = S.repeats>0 ? "Repeat line "+(i+1) : "No repeats left";
+  };
+  /* A repeat you paid for and never heard is not a repeat. When the player
+     cannot cue the line, hand it back rather than charging for our own miss. */
+  const done = (ok) => {
+    wrap && wrap.classList.remove("playing");
+    if(ok === false && charged){ S.repeats++; paintPips(); label(); }
+  };
   if(s.kind==="tts"){
     speak(s.lines[i].x, s.voice||"fr-FR", S.rate*0.92, done);
   } else {
     const off = s.offset || 0;
     playSegment(s.lines[i].t + off, lineEnd(s,i) + off, done);
   }
-  const lbl=document.getElementById("playLabel");
-  if(lbl) lbl.textContent = S.repeats>0 ? "Repeat line "+(i+1) : "No repeats left";
+  label();
 }
 function checkLine(){
   const S=SESSION, s=S.song, i=S.i;
