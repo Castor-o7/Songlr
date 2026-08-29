@@ -484,6 +484,27 @@ function upsertSong(song){
   save();
 }
 
+/* Songs set up before parseLRC learned about gap markers kept their "♪" lines
+   and carry no per-line duration, so none of that fix would reach a library
+   that already exists. Order matters here: the ♪ line is still sitting in the
+   list holding the boundary its neighbour needs, so durations are recovered
+   first and only then is it dropped.
+
+   Runs at boot rather than inside load(), which is called before LIGATURES is
+   initialised. Idempotent — a line that already knows its own duration keeps
+   it, so a song saved by the current parser passes through untouched. */
+function migrateSong(song){
+  const L = song && song.lines;
+  if(!Array.isArray(L) || L.length < 2) return song;
+  L.forEach((l,i) => {
+    if(typeof l.d !== "number" && typeof l.t === "number"
+       && typeof (L[i+1]||{}).t === "number") l.d = L[i+1].t - l.t;
+  });
+  const keep = L.filter(l => tokens(l.x || "").length);
+  if(keep.length >= 2) song.lines = keep;   // never strip a song down to nothing
+  return song;
+}
+
 /* ===================== scoring ===================== */
 /* Ligatures NFD will not take apart. Nobody reaches for œ on a keyboard, so
    "coeur" has to count as "cœur" — it scored 50% on a two-word line before
@@ -1548,6 +1569,7 @@ try{
   if(t) document.documentElement.setAttribute("data-theme", t);
 }catch(e){}
 
+DB.songs.forEach(migrateSong);
 render();
 </script>
 </body>
