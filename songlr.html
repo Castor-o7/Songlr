@@ -485,10 +485,16 @@ function upsertSong(song){
 }
 
 /* ===================== scoring ===================== */
+/* Ligatures NFD will not take apart. Nobody reaches for œ on a keyboard, so
+   "coeur" has to count as "cœur" — it scored 50% on a two-word line before
+   this, which is a hard thing to explain to someone learning French. */
+const LIGATURES = { "œ":"oe", "æ":"ae", "ß":"ss", "ø":"o", "ł":"l", "đ":"d" };
+
 function norm(s){
   return String(s).normalize("NFD").replace(/[\u0300-\u036f]/g,"")
     .toLowerCase()
     .replace(/[’‘ʼ]/g,"'")
+    .replace(/[œæßøłđ]/g, c => LIGATURES[c])
     .replace(/[^\p{L}\p{N}'\- ]/gu," ")
     .replace(/\s+/g," ").trim();
 }
