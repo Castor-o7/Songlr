@@ -489,7 +489,7 @@ function norm(s){
   return String(s).normalize("NFD").replace(/[\u0300-\u036f]/g,"")
     .toLowerCase()
     .replace(/[’‘ʼ]/g,"'")
-    .replace(/[^a-z0-9'\- ]/g," ")
+    .replace(/[^\p{L}\p{N}'\- ]/gu," ")
     .replace(/\s+/g," ").trim();
 }
 function tokens(s){ return norm(s).split(/[\s'\-]+/).filter(Boolean); }
@@ -601,10 +601,22 @@ function verdictWord(p){
 function today(){ return new Date().toISOString().slice(0,10); }
 function markDay(){ const d=today(); if(!DB.days.includes(d)) DB.days.push(d); }
 
+/* How long a line stays on screen before the player is told to stop.
+
+   SEG_MAX is the load-bearing one. A line's end used to be nothing but the
+   next line's start, so any gap in the song became part of the line: an
+   instrumental break, or a verse whose marker parseLRC had dropped, and the
+   video would play on through lines 2, 3 and 4 while the sheet still asked
+   for line 1. Whatever the timings claim, no single line of dictation runs
+   longer than this. */
+const SEG_MIN = 1.0, SEG_MAX = 12, SEG_TRIM = 0.12;
+
 function lineEnd(song, i){
-  const L = song.lines;
-  if(i+1 < L.length) return L[i+1].t - 0.12;
-  return L[i].t + (L[i].d || 5);
+  const L = song.lines, line = L[i];
+  const end = typeof line.d === "number" ? line.t + line.d - SEG_TRIM
+            : i+1 < L.length             ? L[i+1].t - SEG_TRIM
+            : line.t + 5;
+  return Math.min(Math.max(end, line.t + SEG_MIN), line.t + SEG_MAX);
 }
 
 /* ===================== YouTube player ===================== */
@@ -644,12 +656,28 @@ function stopWatch(){ if(watchTimer){ clearInterval(watchTimer); watchTimer=null
 /* plays [from,to] then stops. onEnd fires once. */
 function playSegment(from, to, onEnd){
   stopWatch();
-  if(!player) return;
-  player.seekTo(Math.max(0,from), true);
-  player.playVideo();
+  const end = () => { stopWatch(); try{ player && player.pauseVideo(); }catch(e){} onEnd && onEnd(); };
+  if(!player) return void (onEnd && onEnd());   // else the wrap pulses "playing" forever
+  from = Math.max(0, from);
+  if(!(to > from)) to = from + SEG_MIN;         // two stamps on the same beat
+
+  /* seekTo is a request, not an arrival. Until it lands getCurrentTime() still
+     reports where we were, and where we were is the end of the line we just
+     played — already past `to`, so the watcher would stop the segment before a
+     note of it came out. Replaying a line did nothing at all when that raced.
+     So: hold off until the clock reads somewhere inside the segment, and give
+     up holding off after a moment in case it never quite does. */
+  let landed = false;
+  const patience = Date.now() + 2000;
+  try{ player.seekTo(from, true); player.playVideo(); }catch(e){ return void end(); }
+
   watchTimer = setInterval(()=>{
-    let t=0; try{ t = player.getCurrentTime(); }catch(e){ return; }
-    if(t >= to){ stopWatch(); try{player.pauseVideo()}catch(e){} onEnd && onEnd(); }
+    let t; try{ t = player.getCurrentTime(); }catch(e){ return; }
+    if(!landed){
+      if(!(t >= from - 0.35 && t < to) && Date.now() < patience) return;
+      landed = true;
+    }
+    if(t >= to) end();
   }, 60);
 }
 function stopAll(){
@@ -789,20 +817,33 @@ function cleanTitle(raw){
 }
 
 /* [mm:ss.xx] lines -> practice lines */
+/* [mm:ss.xx] lines -> practice lines.
+
+   Every stamp counts towards where a line ends, including the ones we will not
+   ask anyone to transcribe — a bare "\u266a" for an instrumental break, or the
+   empty end-marker most LRC files close with. Those used to be dropped before
+   the boundaries were worked out, which is what let a line run on through the
+   gap that followed it.
+
+   What gets dropped is what norm() cannot see: tokens() is the same function
+   the scorer uses, so a line it reduces to nothing is a line you could type
+   perfectly and still be given 0%. Better never to be asked. */
 function parseLRC(lrc){
-  const out = [];
+  const stamps = [];
   String(lrc||"").split(/\r?\n/).forEach(line => {
-    const stamps = [...line.matchAll(/\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g)];
-    if(!stamps.length) return;
+    const marks = [...line.matchAll(/\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g)];
+    if(!marks.length) return;
     const text = line.replace(/\[[^\]]*\]/g, "").trim();
-    if(!text) return;
-    stamps.forEach(m => {
+    marks.forEach(m => {
       const frac = m[3] ? parseInt(m[3].padEnd(3,"0"),10)/1000 : 0;
-      out.push({ t: (+m[1])*60 + (+m[2]) + frac, x: text });
+      stamps.push({ t: (+m[1])*60 + (+m[2]) + frac, x: text });
     });
   });
-  out.sort((a,b) => a.t - b.t);
-  return out;
+  stamps.sort((a,b) => a.t - b.t);
+  return stamps
+    .map((s,i) => ({ t:s.t, x:s.x,
+                     d: i+1 < stamps.length ? stamps[i+1].t - s.t : null }))
+    .filter(s => tokens(s.x).length);
 }
 
 function matchScore(c, want, dur){
@@ -1297,6 +1338,8 @@ function playCurrent(){
 }
 function checkLine(){
   const S=SESSION, s=S.song, i=S.i;
+  const btn = document.getElementById("check");
+  if(btn.disabled) return;      // Enter still fires in the box after answering
   const typed = document.getElementById("answer").value;
   if(!typed.trim()){ toast("Write what you hear first — a guess still scores"); return; }
   stopAll();
@@ -1337,7 +1380,7 @@ function checkLine(){
       toast("Whole song shifted "+(s.offset>=0?"+":"")+s.offset.toFixed(1)+"s");
     };
   });
-  document.getElementById("check").disabled = true;
+  btn.disabled = true;
   document.getElementById("next").focus();
 }
 function nextLine(){
