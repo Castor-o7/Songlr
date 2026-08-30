@@ -464,13 +464,142 @@ function save(){
 /* ===================== content ===================== */
 /* Songs ship without lyrics: you supply the words for whatever you want to
    practise, then tap the beat once to lock the timings. */
+/* The words ship with the app; the timings do not, because they belong to
+   one particular recording and can only be trusted once someone has tapped
+   them against that video. A seed with words but no times opens straight in
+   the studio: prune the verses to what is sung, tap two lines, save. */
 const SEEDS = [
   { id:"s-aclm", kind:"yt", yt:"CynKwMmxhNo", title:"Au clair de la lune",
-    artist:"alain le lait", lang:"French", tag:"traditional · public domain", lines:[] },
+    artist:"alain le lait", lang:"French", tag:"traditional · public domain", lines:[
+      {"x": "Au clair de la lune"},
+      {"x": "Mon ami Pierrot"},
+      {"x": "Prête-moi ta plume"},
+      {"x": "Pour écrire un mot"},
+      {"x": "Ma chandelle est morte"},
+      {"x": "Je n'ai plus de feu"},
+      {"x": "Ouvre-moi ta porte"},
+      {"x": "Pour l'amour de Dieu"},
+      {"x": "Au clair de la lune", "brk": true},
+      {"x": "Pierrot répondit"},
+      {"x": "\"Je n'ai pas de plume"},
+      {"x": "Je suis dans mon lit"},
+      {"x": "Va chez donc Miaou"},
+      {"x": "Je crois qu'il y est"},
+      {"x": "Car dans sa cuisine"},
+      {"x": "On bat le briqueté"},
+      {"x": "Au clair de la lune", "brk": true},
+      {"x": "La petite Mimi"},
+      {"x": "Frappe chez Miaou"},
+      {"x": "Il répond ainsi"},
+      {"x": "\"Qui frapp' de la sorte?\""},
+      {"x": "Elle dit à son tour"},
+      {"x": "\"Ouvre moi ta porte"},
+      {"x": "Pour le dieu d'amour\""},
+      {"x": "Au clair de la lune", "brk": true},
+      {"x": "On n'y voit qu'un peu"},
+      {"x": "On chercha à la plume"},
+      {"x": "On chercha feu"},
+      {"x": "En cherchant d'la sorte"},
+      {"x": "Je n'sais c'qu'on trouva"},
+      {"x": "Mais je sais qu'la porte"},
+      {"x": "Sur eux se ferma"}
+    ] },
   { id:"s-alou", kind:"yt", yt:"AkEOSRWjTSU", title:"Alouette",
-    artist:"Jolies chansons d'enfance", lang:"French", tag:"traditional · public domain", lines:[] },
+    artist:"Jolies chansons d'enfance", lang:"French", tag:"traditional · public domain", lines:[
+      {"x": "Alouette, gentille alouette"},
+      {"x": "Alouette, je te plumerai"},
+      {"x": "Alouette, gentille alouette"},
+      {"x": "Alouette, je te plumerai"},
+      {"x": "Je te plumerai le bec (je te plumerai le bec)", "brk": true},
+      {"x": "Et le bec (et le bec)"},
+      {"x": "Alouette (alouette)"},
+      {"x": "Aaah"},
+      {"x": "Alouette, gentille alouette", "brk": true},
+      {"x": "Alouette, je te plumerai"},
+      {"x": "Alouette, gentille alouette"},
+      {"x": "Alouette, je te plumerai"},
+      {"x": "Je te plumerai la tête (je te plumerai la tête)", "brk": true},
+      {"x": "Et la tête (et la tête)"},
+      {"x": "Et le bec (et le bec)"},
+      {"x": "Alouette (alouette)"},
+      {"x": "Aaah"},
+      {"x": "Alouette, gentille alouette", "brk": true},
+      {"x": "Alouette, je te plumerai"},
+      {"x": "Alouette, gentille alouette"},
+      {"x": "Alouette, je te plumerai"},
+      {"x": "Je te plumerai le dos (je te plumerai le dos)", "brk": true},
+      {"x": "Et le dos (et le dos)"},
+      {"x": "Et la tête (et la tête)"},
+      {"x": "Et le bec (et le bec)"},
+      {"x": "Alouette (alouette)"},
+      {"x": "Aaah"},
+      {"x": "Alouette, gentille alouette", "brk": true},
+      {"x": "Alouette, je te plumerai"},
+      {"x": "Alouette, gentille alouette"},
+      {"x": "Alouette, je te plumerai"},
+      {"x": "Je te plumerai le ventre (je te plumerai le ventre)", "brk": true},
+      {"x": "Et le ventre (et le ventre)"},
+      {"x": "Et le dos (et le dos)"},
+      {"x": "Et la tête (et la tête)"},
+      {"x": "Et le bec (et le bec)"},
+      {"x": "Alouette (alouette)"},
+      {"x": "Aaah"},
+      {"x": "Alouette, gentille alouette", "brk": true},
+      {"x": "Alouette, je te plumerai"},
+      {"x": "Alouette, gentille alouette"},
+      {"x": "Alouette, je te plumerai"},
+      {"x": "Je te plumerai les yeux (je te plumerai les yeux)", "brk": true},
+      {"x": "Et les yeux (et les yeux)"},
+      {"x": "Et la queue (et la queue)"},
+      {"x": "Et les pattes (et les pattes)"},
+      {"x": "Et les ailes (et les ailes)"},
+      {"x": "Et le ventre (et le ventre)"},
+      {"x": "Et le dos (et le dos)"},
+      {"x": "Et la tête (et la tête)"},
+      {"x": "Et le bec (et le bec)"},
+      {"x": "Alouette (alouette)"},
+      {"x": "Aaah"},
+      {"x": "Alouette, gentille alouette", "brk": true},
+      {"x": "Alouette, je te plumerai"},
+      {"x": "Alouette, gentille alouette"},
+      {"x": "Alouette, je te plumerai"},
+      {"x": "Alouette, gentille alouette", "brk": true},
+      {"x": "Alouette, je te plumerai"},
+      {"x": "Alouette, gentille alouette"},
+      {"x": "Alouette, je te plumerai"},
+      {"x": "Ah, je te plumerai", "brk": true}
+    ] },
   { id:"s-tdc", kind:"yt", yt:"yiO06yZk4y4", title:"Le temps des cerises",
-    artist:"J.-B. Clément & A. Renard, 1867", lang:"French", tag:"public domain", lines:[] }
+    artist:"J.-B. Clément & A. Renard, 1867", lang:"French", tag:"public domain", lines:[
+      {"x": "Quand nous chanterons le temps des cerises"},
+      {"x": "Et gai rossignol, et merle moqueur"},
+      {"x": "Seront tous en fête"},
+      {"x": "Les belles auront la folie en tête"},
+      {"x": "Et les amoureux du soleil au cœur"},
+      {"x": "Quand nous chanterons le temps des cerises"},
+      {"x": "Sifflera bien mieux le merle moqueur"},
+      {"x": "Mais il est bien court le temps des cerises", "brk": true},
+      {"x": "Où l'on s'en va deux cueillir en rêvant"},
+      {"x": "Des pendants d'oreilles"},
+      {"x": "Cerises d'amour aux robes pareilles"},
+      {"x": "Tombant sous la feuille en gouttes de sang"},
+      {"x": "Mais il est bien court le temps des cerises"},
+      {"x": "Pendants de corail qu'on cueille en rêvant"},
+      {"x": "Quand vous en serez au temps des cerises", "brk": true},
+      {"x": "Si vous avez peur des chagrins d'amour"},
+      {"x": "Évitez les belles"},
+      {"x": "Moi qui ne crains pas les peines cruelles"},
+      {"x": "Je ne vivrai point sans souffrir un jour"},
+      {"x": "Quand vous en serez au temps des cerises"},
+      {"x": "Vous aurez aussi des peines d'amour"},
+      {"x": "J'aimerai toujours le temps des cerises", "brk": true},
+      {"x": "C'est de ce temps-là que je garde au cœur"},
+      {"x": "Une plaie ouverte"},
+      {"x": "Et dame fortune, en m'étant offerte"},
+      {"x": "Ne pourra jamais fermer ma douleur"},
+      {"x": "J'aimerai toujours le temps des cerises"},
+      {"x": "Et le souvenir que je garde au cœur"}
+    ] }
 ];
 
 /* Warm-ups use the browser's own speech voice, so they work with no setup.
@@ -512,6 +641,8 @@ const WARMUPS = [
 
 function allSongs(){ return [...WARMUPS, ...SEEDS.map(s => DB.songs.find(c => c.id===s.id) || s), ...DB.songs.filter(c => !SEEDS.some(s=>s.id===c.id))]; }
 function getSong(id){ return allSongs().find(s => s.id===id); }
+/* Playable: has lines, and — unless the browser speaks them — a time for each. */
+const isTimed = s => !!(s && s.lines && s.lines.length) && (s.kind === "tts" || s.lines.every(l => typeof l.t === "number"));
 function upsertSong(song){
   const i = DB.songs.findIndex(s => s.id===song.id);
   if(i>=0) DB.songs[i]=song; else DB.songs.push(song);
@@ -980,7 +1111,7 @@ function viewLibrary(){
   const songs = allSongs();
   const cardFor = s => {
     const best = DB.best[s.id];
-    const needs = !(s.lines && s.lines.length);
+    const needs = !isTimed(s), words = needs && s.lines && s.lines.length;
     const thumb = s.kind==="yt"
       ? 'style="background-image:url(https://i.ytimg.com/vi/'+esc(s.yt)+'/hqdefault.jpg),linear-gradient(145deg,var(--rule-strong),var(--pen))"'
       : 'style="background:linear-gradient(145deg,var(--pen),var(--rule-strong))"';
@@ -993,7 +1124,7 @@ function viewLibrary(){
       +   '<span class="t">'+esc(s.title)+'</span>'
       +   '<span class="a">'+esc(s.artist||"")+'</span>'
       +   '<span class="meta">'
-      +     (needs ? '<span class="needs">Tap to set up</span>' : '<span>'+s.lines.length+' lines</span>')
+      +     (needs ? '<span class="needs">'+(words ? "Words ready — tap the timings" : "Tap to set up")+'</span>' : '<span>'+s.lines.length+' lines</span>')
       +     '<span class="dot-sep"></span><span>'+esc(s.kind==="tts" ? "spoken" : "YouTube")+'</span>'
       +   '</span>'
       + '</span></button>';
@@ -1021,7 +1152,7 @@ function viewLibrary(){
   document.querySelectorAll("[data-song]").forEach(b=>{
     b.onclick = () => {
       const s = getSong(b.dataset.song);
-      if(!(s.lines && s.lines.length)) go("setup", {id:s.id});
+      if(!isTimed(s)) go("setup", {id:s.id});
       else startSession(s.id);
     };
   });
@@ -1040,6 +1171,7 @@ function viewSetup(arg){
     id:"c-"+Math.random().toString(36).slice(2,9), kind:"yt", yt:"", title:"", artist:"", lang:"French", lines:[], offset:0
   };
   STUDIO = { song:s, phase:"paste", candidates:[], msg:"", want:null, duration:0 };
+  if(s.yt && s.lines && s.lines.length && !isTimed(s)){ STUDIO.phase = "manual"; STUDIO.cursor = 0; }
   drawSetup();
   if(s.yt && !(s.lines && s.lines.length)) lookUp(s.yt);
 }
@@ -1547,7 +1679,7 @@ let SESSION = null;
 
 function startSession(id){
   const s = getSong(id);
-  if(!s || !s.lines.length) return go("setup",{id});
+  if(!isTimed(s)) return go("setup",{id});
   SESSION = { song:s, i:0, repeats:3, heard:false, results:[], hints:[], rate:1, revealed:false, playing:false };
   go("practice");
 }
