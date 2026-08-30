@@ -185,6 +185,15 @@ label.field > span{display:block;font-size:13px;font-weight:600;margin-bottom:6p
 .review-tile b{font-size:16px}
 .review-tile .go{margin-left:auto;color:var(--pen);font-weight:600;white-space:nowrap}
 .review-note{color:var(--ink-faint);font-size:13px;margin:-8px 0 20px}
+.today{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:-10px 0 22px;font-size:14px;color:var(--ink-soft)}
+.today .flame{font-weight:600;color:var(--ink)}
+.today .flame.cold{color:var(--ink-faint);font-weight:500}
+.today .goalbar{flex:0 0 140px;height:6px;border-radius:99px;background:var(--edge);overflow:hidden}
+.today .goalbar i{display:block;height:100%;background:var(--pen);border-radius:99px}
+.today .goalbar.met i{background:var(--ok)}
+.goalpick{display:inline-flex;gap:3px;border:1px solid var(--edge);border-radius:99px;padding:3px;background:var(--paper);vertical-align:middle;margin-left:8px}
+.goalpick button{background:none;border:0;border-radius:99px;padding:3px 10px;font-size:12px;font-family:"IBM Plex Mono",monospace;color:var(--ink-soft);cursor:pointer}
+.goalpick button[aria-pressed="true"]{background:var(--pen);color:#fff}
 .hello{
   display:flex;align-items:center;gap:22px;flex-wrap:wrap;margin-bottom:22px;padding:22px 26px;
   background:linear-gradient(135deg, color-mix(in srgb, var(--pen) 16%, var(--paper)), var(--paper));
@@ -467,7 +476,7 @@ label.field > span{display:block;font-size:13px;font-weight:600;margin-bottom:6p
 
 /* ===================== storage ===================== */
 const KEY = "songlr.v1";
-const BLANK = { v:1, xp:0, days:[], badges:[], best:{}, plays:0, songs:[], review:{}, graduated:0, coached:false };
+const BLANK = { v:1, xp:0, days:[], badges:[], best:{}, plays:0, songs:[], review:{}, graduated:0, coached:false, dayXp:{}, goal:50 };
 let DB = load();
 
 function load(){
@@ -842,6 +851,8 @@ const BADGES = [
    has:d => Object.values(d.best).some(b => b.noHints)},
   {id:"revenant", em:"🔁", n:"Revenant",        d:"Master ten lines you once missed.",
    has:d => (d.graduated||0) >= 10},
+  {id:"week",   em:"🔥", n:"Une semaine",       d:"Keep a seven-day streak.",
+   has:d => streakOf(d.days, today()).n >= 7},
   {id:"ninety", em:"🏅", n:"Quasi parfait",     d:"Score 90% or better on any song.",
    has:d => Object.values(d.best).some(b => b.score >= 90)},
   {id:"ten",    em:"🎼", n:"Dix titres",        d:"Finish ten songs.",
@@ -955,6 +966,20 @@ function linesFromText(text){
   });
   return out;
 }
+
+/* ===================== streaks ===================== */
+/* Consecutive practised days, counted back from `day`. A streak is alive
+   until midnight: if you have not practised yet today, yesterday's run still
+   counts, and `today` says whether today is in it yet. */
+function streakOf(days, day){
+  const has = new Set(days);
+  const back = (d, n) => new Date(Date.parse(d) - n * 864e5).toISOString().slice(0, 10);
+  const todayIn = has.has(day);
+  let n = 0, d = todayIn ? day : back(day, 1);
+  while(has.has(d)){ n++; d = back(d, 1); }
+  return { n, today: todayIn };
+}
+const GOALS = [30, 50, 100];
 
 /* ===================== tiny helpers ===================== */
 const $ = sel => document.querySelector(sel);
@@ -1143,6 +1168,17 @@ function render(){
 }
 
 /* ===================== library ===================== */
+/* "🔥 3-day streak · 32 / 50 xp today", with the bar. */
+function todayHTML(){
+  const st = streakOf(DB.days, today()), got = (DB.dayXp||{})[today()] || 0, goal = DB.goal || 50;
+  const met = got >= goal;
+  const flame = st.n
+    ? '<span class="flame">🔥 '+st.n+'-day streak'+(st.today ? "" : " · practise today to keep it")+'</span>'
+    : '<span class="flame cold">No streak yet — one line today starts one</span>';
+  return '<div class="today">'+flame
+    + '<span class="goalbar'+(met?" met":"")+'"><i style="width:'+Math.min(100, Math.round(got/goal*100))+'%"></i></span>'
+    + '<span>'+got+' / '+goal+' xp today'+(met ? " ✓" : "")+'</span></div>';
+}
 function viewLibrary(){
   const songs = allSongs();
   const cardFor = s => {
@@ -1172,6 +1208,7 @@ function viewLibrary(){
     + '<h1>What are we learning today?</h1>'
     + '<p>Songlr plays one line at a time and asks you to write down what you hear. You get three repeats per song — spend them wisely.</p></div>'
     + '</div>'
+    + todayHTML()
     + (!DB.coached && !DB.plays
         ? '<div class="hello"><div class="txt"><span class="eyebrow">First time here?</span>'
           + '<h2>Your first line takes thirty seconds</h2>'
@@ -2065,8 +2102,15 @@ function finishSession(){
 
   DB.xp += xp;
   DB.coached = true;              // one song through is the whole tour
-  markDay();
   const day = today();
+  const streakBefore = streakOf(DB.days, day);
+  markDay();
+  if(!DB.dayXp) DB.dayXp = {};
+  const dayBefore = DB.dayXp[day] || 0;
+  DB.dayXp[day] = dayBefore + xp;
+  const streak = streakOf(DB.days, day);
+  const goalMet = dayBefore < (DB.goal||50) && DB.dayXp[day] >= (DB.goal||50);
+  const streakUp = !streakBefore.today;
   let graduated = 0;
   S.results.forEach((r,i) => {
     if(!r) return;
@@ -2078,7 +2122,7 @@ function finishSession(){
   if(review){
     const gained = newBadges();
     save();
-    SESSION.summary = { score, xp, perfect, noRepeats, hints, isBest:false, gained, graduated, review:true };
+    SESSION.summary = { score, xp, perfect, noRepeats, hints, isBest:false, gained, graduated, review:true, streak, streakUp, goalMet };
     return go("results");
   }
   DB.plays += 1;
@@ -2095,7 +2139,7 @@ function finishSession(){
   };
   const gained = newBadges();
   save();
-  SESSION.summary = { score, xp, perfect, noRepeats, hints, isBest, gained, graduated };
+  SESSION.summary = { score, xp, perfect, noRepeats, hints, isBest, gained, graduated, streak, streakUp, goalMet };
   go("results");
 }
 
@@ -2112,7 +2156,15 @@ function viewResults(){
     +   '<div class="stat"><b>'+(3-S.repeats)+'</b><span>repeats used</span></div>'
     +   '<div class="stat"><b>'+sum.hints+'</b><span>hints taken</span></div>'
     +   (sum.graduated ? '<div class="stat"><b>'+sum.graduated+'</b><span>lines mastered</span></div>' : '')
+    +   '<div class="stat"><b>🔥 '+sum.streak.n+'</b><span>day streak</span></div>'
     + '</div>'
+    + (sum.goalMet || sum.streakUp
+        ? '<p class="note" style="margin:-16px 0 24px">'
+          + (sum.goalMet ? "Daily goal met" : "")
+          + (sum.goalMet && sum.streakUp ? " · " : "")
+          + (sum.streakUp ? (sum.streak.n > 1 ? "Streak extended to "+sum.streak.n+" days" : "Streak started — come back tomorrow") : "")
+          + '</p>'
+        : '')
     + (sum.gained.length ? '<div class="badge-pop">'+ sum.gained.map((b,i)=>
         '<div class="badge-new" style="animation-delay:'+(i*0.12)+'s"><span class="em" style="font-size:26px">'+b.em+'</span>'
         +'<span><b>Badge unlocked — '+esc(b.n)+'</b><br><span class="note">'+esc(b.d)+'</span></span></div>').join("")+'</div>' : '')
@@ -2137,6 +2189,10 @@ function viewResults(){
 /* ===================== profile ===================== */
 function viewProfile(){
   const r = rank(DB.xp);
+  setTimeout(() => document.querySelectorAll("[data-goal]").forEach(b => b.onclick = () => {
+    DB.goal = +b.dataset.goal; save();
+    document.querySelectorAll("[data-goal]").forEach(x => x.setAttribute("aria-pressed", String(+x.dataset.goal === DB.goal)));
+  }), 0);
   const bests = Object.entries(DB.best).map(([id,b])=>({id,...b})).sort((a,b)=>b.score-a.score);
   const earned = BADGES.filter(b=>DB.badges.includes(b.id));
   app().innerHTML =
@@ -2151,8 +2207,12 @@ function viewProfile(){
     +   '<div class="stat"><b>'+DB.plays+'</b><span>songs done</span></div>'
     +   '<div class="stat"><b>'+earned.length+'/'+BADGES.length+'</b><span>badges</span></div>'
     +   '<div class="stat"><b>'+DB.days.length+'</b><span>days practised</span></div>'
+    +   '<div class="stat"><b>🔥 '+streakOf(DB.days, today()).n+'</b><span>day streak</span></div>'
     +   '<div class="stat"><b>'+Object.keys(DB.review).length+'</b><span>lines in review</span></div>'
     + '</div>'
+    + '<p class="note" style="margin:-10px 0 26px">Daily goal <span class="goalpick">'
+    +   GOALS.map(g => '<button data-goal="'+g+'" aria-pressed="'+((DB.goal||50)===g)+'">'+g+' xp</button>').join("")
+    + '</span></p>'
     + '<h2 class="section-t">Top scores</h2>'
     + (bests.length
         ? '<table class="scoretable"><thead><tr><th></th><th>Song</th><th>Language</th><th>Best</th><th>Last played</th></tr></thead><tbody>'
