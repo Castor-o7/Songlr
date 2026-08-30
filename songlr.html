@@ -270,6 +270,7 @@ label.field > span{display:block;font-size:13px;font-weight:600;margin-bottom:6p
 .diff .w.bad{color:var(--bad);background:var(--bad-bg);text-decoration:line-through;text-decoration-thickness:1px}
 .diff .w.miss{color:var(--bad);background:var(--bad-bg);opacity:.85}
 .diff .w.extra{color:var(--ink-faint);text-decoration:line-through}
+.diff .w.skip{color:var(--ink-faint);opacity:.7;text-decoration:underline dotted;text-underline-offset:3px}
 .truth{font-family:"IBM Plex Mono",monospace;font-size:16px;line-height:1.75;color:var(--ink);background:var(--ground);border-left:3px solid var(--ok);padding:10px 14px;border-radius:0 8px 8px 0}
 .legend{display:flex;gap:14px;font-size:11.5px;color:var(--ink-faint);flex-wrap:wrap}
 .legend span{display:flex;align-items:center;gap:5px}
@@ -500,7 +501,7 @@ function migrateSong(song){
     if(typeof l.d !== "number" && typeof l.t === "number"
        && typeof (L[i+1]||{}).t === "number") l.d = L[i+1].t - l.t;
   });
-  const keep = L.filter(l => tokens(l.x || "").length);
+  const keep = L.filter(l => hasRequiredWords(l.x || ""));
   if(keep.length >= 2) song.lines = keep;   // never strip a song down to nothing
   return song;
 }
@@ -520,6 +521,28 @@ function norm(s){
     .replace(/\s+/g," ").trim();
 }
 function tokens(s){ return norm(s).split(/[\s'\-]+/).filter(Boolean); }
+
+/* Words a line puts in brackets are backing vocals and stage directions —
+   "(Rome)" chanted under every line of the chorus, "[Refrain]" on its own. You
+   are not being dictated those, so they are marked optional here and the
+   scorer neither requires them nor punishes them.
+
+   The split has to happen before norm(), which throws brackets away — it has
+   to, so that typing them or not makes no difference to the match. */
+function refTokens(s){
+  const out = [];
+  String(s).split(/(\([^()]*\)|\[[^\][]*\])/).forEach(part => {
+    if(!part) return;
+    const bracketed = /^[([]/.test(part);
+    tokens(bracketed ? part.slice(1,-1) : part)
+      .forEach(w => out.push({ w, opt: bracketed }));
+  });
+  return out;
+}
+
+/* A line of nothing but backing vocals is not a line of dictation: there is
+   nothing in it you could be asked to write down. */
+function hasRequiredWords(s){ return refTokens(s).some(t => !t.opt); }
 
 function lev(a,b){
   if(a===b) return 0;
@@ -543,33 +566,46 @@ function sim(a,b){
 
 /* forgiving word alignment -> {score 0..1, ops:[...]} */
 function grade(ref, hyp){
-  const R = tokens(ref), H = tokens(hyp);
+  const marks = refTokens(ref);
+  const R = marks.map(t=>t.w), opt = marks.map(t=>t.opt), H = tokens(hyp);
   if(!R.length) return { score:0, ops:[] };
   const NEAR = 0.62;                       // "you heard the word, spelling wobbled"
+  /* Leaving out a bracketed word is allowed, but not quite free: at zero the
+     aligner would drop optional words it could perfectly well have matched,
+     and you would lose the credit for having written them down. */
+  const SKIP = 0.05;
   const cost = (i,j) => { const s = sim(R[i],H[j]); return s>=NEAR ? (1-s)*0.5 : 1.05; };
+  const drop = (i) => opt[i] ? SKIP : 1;
   const m=R.length, n=H.length;
   const D = Array.from({length:m+1},()=>new Array(n+1).fill(0));
-  for(let i=1;i<=m;i++) D[i][0]=i;
+  for(let i=1;i<=m;i++) D[i][0]=D[i-1][0]+drop(i-1);
   for(let j=1;j<=n;j++) D[0][j]=j;
   for(let i=1;i<=m;i++) for(let j=1;j<=n;j++)
-    D[i][j] = Math.min(D[i-1][j]+1, D[i][j-1]+1, D[i-1][j-1]+cost(i-1,j-1));
+    D[i][j] = Math.min(D[i-1][j]+drop(i-1), D[i][j-1]+1, D[i-1][j-1]+cost(i-1,j-1));
 
-  const ops=[]; let i=m, j=n, credit=0;
+  const ops=[]; let i=m, j=n, credit=0, optTaken=0;
   while(i>0 || j>0){
     if(i>0 && j>0 && Math.abs(D[i][j] - (D[i-1][j-1]+cost(i-1,j-1))) < 1e-9){
       const s = sim(R[i-1],H[j-1]);
+      if(opt[i-1]) optTaken++;             // you wrote it, so it counts for you
       if(s===1){ ops.push({k:"ok", w:H[j-1]}); credit += 1; }
       else if(s>=NEAR){ ops.push({k:"near", w:H[j-1], t:R[i-1]}); credit += s; }
       else ops.push({k:"bad", w:H[j-1], t:R[i-1]});
       i--; j--;
     } else if(j>0 && Math.abs(D[i][j]-(D[i][j-1]+1))<1e-9){
       ops.push({k:"extra", w:H[j-1]}); j--;
+    } else if(i>0){
+      ops.push({k: opt[i-1] ? "skip" : "miss", t:R[i-1]}); i--;
     } else {
-      ops.push({k:"miss", t:R[i-1]}); i--;
+      ops.push({k:"extra", w:H[j-1]}); j--;   // unreachable unless two costs tie
     }
   }
   ops.reverse();
-  const score = Math.max(0, Math.min(1, credit / Math.max(R.length, H.length || 1)));
+  /* What you are marked out of: the words you had to write, plus any bracketed
+     ones you chose to. A backing vocal you skipped never enters the sum, so a
+     clean transcription of the words that matter is 100%. */
+  const need = opt.reduce((n,o) => n + (o?0:1), 0);
+  const score = Math.max(0, Math.min(1, credit / Math.max(need + optTaken, H.length || 1)));
   return { score, ops };
 }
 
@@ -919,7 +955,7 @@ function parseLRC(lrc){
   return stamps
     .map((s,i) => ({ t:s.t, x:s.x,
                      d: i+1 < stamps.length ? stamps[i+1].t - s.t : null }))
-    .filter(s => tokens(s.x).length);
+    .filter(s => hasRequiredWords(s.x));
 }
 
 function matchScore(c, want, dur){
@@ -1442,12 +1478,15 @@ function checkLine(){
         if(o.k==="near")  return '<span class="w near" title="you wrote it close">'+esc(o.w)+'</span>';
         if(o.k==="bad")   return '<span class="w bad">'+esc(o.w)+'</span>';
         if(o.k==="extra") return '<span class="w extra">'+esc(o.w)+'</span>';
+        if(o.k==="skip")  return '<span class="w skip" title="backing vocal — you were not asked for it">'+esc(o.t)+'</span>';
         return '<span class="w miss">'+esc(o.t)+'</span>';
       }).join("") + '</div>'
     + '<div class="truth">'+esc(s.lines[i].x)+'</div>'
     + '<div class="legend"><span><i style="background:var(--ok)"></i>right</span>'
     +   '<span><i style="background:var(--near)"></i>near miss</span>'
-    +   '<span><i style="background:var(--bad)"></i>wrong or missed</span></div>'
+    +   '<span><i style="background:var(--bad)"></i>wrong or missed</span>'
+    +   (g.ops.some(o=>o.k==="skip") ? '<span><i style="background:var(--ink-faint)"></i>not required</span>' : '')
+    +   '</div>'
     + '<div style="display:flex;gap:10px;margin-top:4px"><button class="btn" id="next">'+(last?"See your score":"Next line →")+'</button></div>'
     + (s.kind==="yt" ? '<div class="nudge"><span>Audio drifting?</span>'
         + '<button data-nudge="-0.4">−0.4s</button>'
