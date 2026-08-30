@@ -389,6 +389,11 @@ label.field > span{display:block;font-size:13px;font-weight:600;margin-bottom:6p
 .studio-line.unset{color:var(--ink-faint)}
 .studio-line .ts{min-width:56px;font-weight:500;color:var(--pen);font-variant-numeric:tabular-nums}
 .studio-line .tx{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.studio-line.brk{margin-top:14px;position:relative}
+.studio-line.brk::before{content:"verse";position:absolute;top:-11px;left:10px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-faint);background:var(--ground);padding:0 5px}
+.studio-line .ts.est{color:var(--ink-faint);font-weight:400}
+.studio-line .ts[data-play]{cursor:pointer}
+.studio-line .ts[data-play]:hover{text-decoration:underline}
 .taparea{
   border:2px dashed var(--edge);border-radius:12px;padding:22px;text-align:center;margin:16px 0;
   background:var(--paper);
@@ -725,6 +730,55 @@ function reviewDue(review, day){
     .sort((a,b) => b.misses - a.misses || Date.parse(a.last) - Date.parse(b.last));
 }
 
+/* ===================== timing fill ===================== */
+/* Tapping every line of a long song was the wall that words-only lyrics put
+   in front of you. Now you tap the anchors — line 1, the start of each verse,
+   wherever you like — and the lines between are spread by how much there is
+   to sing in each, on the theory that a line twice as long takes about twice
+   as long. Lines past the last tap keep the pace of the tapped span, held
+   inside the video when its length is known; lines before the first tap are
+   spread back from it. Filled lines are marked est:true so the studio can
+   show them as guesses, and any later tap replaces the guess.
+
+   Returns new line objects, or null when there are not two taps to go on. */
+const singWeight = l => norm(l.x).replace(/\s/g, "").length + 4;   // + a breath between lines
+function fillTimings(lines, duration){
+  const L = lines.map(l => { const o = {...l}; if(o.est){ o.t = null; delete o.est; } return o; });
+  const taps = L.map((l,i) => typeof l.t === "number" ? i : -1).filter(i => i >= 0);
+  if(taps.length < 2) return null;
+  const spread = (i, j, from, to) => {         // lines i..j-1 across [from, to)
+    let W = 0; for(let k=i; k<j; k++) W += singWeight(L[k]);
+    let acc = 0;
+    for(let k=i; k<j; k++){
+      if(k !== i || typeof L[k].t !== "number"){ L[k].t = from + (to - from) * acc / W; L[k].est = true; }
+      acc += singWeight(L[k]);
+    }
+  };
+  for(let n=0; n+1<taps.length; n++) spread(taps[n], taps[n+1], L[taps[n]].t, L[taps[n+1]].t);
+  const first = taps[0], last = taps[taps.length-1];
+  let W = 0; for(let k=first; k<last; k++) W += singWeight(L[k]);
+  const pace = (L[last].t - L[first].t) / W;
+  if(last < L.length-1){
+    let need = 0; for(let k=last; k<L.length; k++) need += singWeight(L[k]);
+    const room = duration ? Math.max(1, duration - 2 - L[last].t) : Infinity;
+    spread(last, L.length, L[last].t, L[last].t + Math.min(pace * need, room));
+  }
+  if(first > 0){
+    let need = 0; for(let k=0; k<first; k++) need += singWeight(L[k]);
+    spread(0, first, Math.max(0, L[first].t - pace * need), L[first].t);
+  }
+  return L;
+}
+/* Lines from a block of text, one per line; a blank line marks a verse. */
+function linesFromText(text){
+  const out = []; let brk = false;
+  String(text).split(/\r?\n/).map(t => t.trim()).forEach(t => {
+    if(!t){ brk = out.length > 0; return; }
+    out.push(brk ? { x:t, brk:true } : { x:t }); brk = false;
+  });
+  return out;
+}
+
 /* ===================== tiny helpers ===================== */
 const $ = sel => document.querySelector(sel);
 const app = () => document.getElementById("app");
@@ -1048,7 +1102,7 @@ function matchScore(c, want, dur){
   const a = want.artist ? sim(norm(c.artistName||""), norm(want.artist)) : 0.55;
   const gap = dur ? Math.abs((c.duration||0) - dur) : null;
   const d = gap===null ? 0.45 : Math.max(0, 1 - gap/22);
-  return { total: t*0.5 + a*0.2 + d*0.3, titleSim:t, gap };
+  return { total: t*0.5 + a*0.2 + d*0.3 + (c.syncedLyrics ? 0.05 : 0), titleSim:t, gap };
 }
 
 async function api(path){
@@ -1171,8 +1225,7 @@ function accept(c){
     S.msg = "";
     drawSetup();
   } else {
-    const plain = String(c.plainLyrics||"").split(/\r?\n/).map(t=>t.trim()).filter(Boolean);
-    s.lines = plain.map(x => ({x, t:null}));
+    s.lines = linesFromText(c.plainLyrics).map(l => ({...l, t:null}));
     s.title  = c.trackName || s.title;
     s.artist = c.artistName || s.artist;
     S.cursor = 0;
@@ -1305,7 +1358,7 @@ function drawManual(){
     + '<span class="eyebrow">By hand</span>'
     + '<h2 style="font-size:21px;margin:6px 0 10px">Add the lines yourself</h2>'
     + '<label class="field"><span>One line of the song per line</span>'
-    +   '<textarea id="f-lines" rows="8" placeholder="Paste or type the lines you want to transcribe.">'+esc(s.lines.map(l=>l.x).join("\n"))+'</textarea></label>'
+    +   '<textarea id="f-lines" rows="8" placeholder="Paste or type the lines you want to transcribe. Leave a blank line between verses.">'+esc(s.lines.map((l,i)=>(l.brk && i ? "\n" : "")+l.x).join("\n"))+'</textarea></label>'
     + '<div class="note">Use words you have the right to use — your own transcription, public-domain material, or lyrics you have permission for. They stay in this browser.</div>'
     + '<div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap">'
     +   '<button class="btn" id="toStudio">Next: tap the timings</button>'
@@ -1314,10 +1367,10 @@ function drawManual(){
     + '</div>';
   document.getElementById("manualBack").onclick = () => go("library");
   document.getElementById("toStudio").onclick = () => {
-    const raw = $("#f-lines").value.split("\n").map(t=>t.trim()).filter(Boolean);
+    const raw = linesFromText($("#f-lines").value);
     if(raw.length < 2){ toast("Add at least two lines"); return; }
     const old = s.lines || [];
-    s.lines = raw.map((x,i) => ({ x, t:(old[i] && typeof old[i].t==="number") ? old[i].t : null }));
+    s.lines = raw.map((l,i) => ({ ...l, t:(old[i] && typeof old[i].t==="number" && !old[i].est) ? old[i].t : null }));
     STUDIO.cursor = 0;
     STUDIO.phase = "studio";
     drawSetup();
@@ -1331,8 +1384,8 @@ function drawStudio(){
   slot.innerHTML =
     '<div class="card" style="padding:22px;margin-top:22px">'
     + '<span class="eyebrow">Timing studio</span>'
-    + '<h2 style="font-size:22px;margin:6px 0 4px">Tap once at the start of each line</h2>'
-    + '<p class="note" style="margin:0 0 4px">Press <span class="kbd">Space</span> (or hit the pad) the moment each line begins. You can redo any single line afterwards.</p>'
+    + '<h2 style="font-size:22px;margin:6px 0 4px">Tap when a line begins</h2>'
+    + '<p class="note" style="margin:0 0 4px">Press <span class="kbd">Space</span> (or hit the pad) the moment a line starts. Tap every line for the tightest timings — or tap only line 1 and the start of each verse, and Songlr spreads the rest. Click any time to hear that line; redo any line afterwards.</p>'
     + '<div class="player-wrap" style="margin-top:16px"><div id="ytbox"></div></div>'
     + '<div class="transport">'
     +   '<button class="playbtn" id="stPlay"><span class="glyph">▶</span> Play from start</button>'
@@ -1366,6 +1419,7 @@ function drawStudio(){
     const i = STUDIO.cursor;
     if(i >= s.lines.length){ toast("All lines timed"); return; }
     s.lines[i].t = Math.max(0, t - 0.18);   // human reaction offset
+    delete s.lines[i].est;
     STUDIO.cursor++;
     drawStudioLines();
     if(STUDIO.cursor >= s.lines.length){
@@ -1400,7 +1454,11 @@ function drawStudio(){
   };
   document.getElementById("stBack").onclick = () => go("library");
   document.getElementById("stSave").onclick = () => {
-    if(s.lines.some(l => typeof l.t !== "number")){ toast("Some lines still need a timing"); return; }
+    if(s.lines.some(l => typeof l.t !== "number")){
+      const filled = fillTimings(s.lines, studioDuration());
+      if(!filled){ toast("Tap at least two lines — line 1 and one more — and Songlr will spread the rest"); return; }
+      s.lines = filled;
+    }
     if(typeof s.offset !== "number") s.offset = 0;
     upsertSong(s); toast("Saved to your library"); startSession(s.id);
   };
@@ -1412,24 +1470,43 @@ function drawStudio(){
   document.addEventListener("keydown", STUDIO.keyHandler);
 }
 
+function studioDuration(){
+  let d = STUDIO.duration || 0;
+  try{ d = (player && player.getDuration && player.getDuration()) || d; }catch(e){}
+  return d;
+}
 function drawStudioLines(){
   const s = STUDIO.song;
-  document.getElementById("stLines").innerHTML = s.lines.map((l,i)=>
-    '<div class="studio-line '+(i===STUDIO.cursor?"cur":(typeof l.t==="number"?"set":"unset"))+'">'
-    + '<span class="ts">'+(typeof l.t==="number" ? clock(l.t) : "—:—")+'</span>'
+  const guess = fillTimings(s.lines, studioDuration()) || s.lines;   // what save would produce right now
+  const untapped = s.lines.filter(l => typeof l.t !== "number").length;
+  document.getElementById("stLines").innerHTML = s.lines.map((l,i)=>{
+    const tapped = typeof l.t === "number", g = guess[i];
+    const t = tapped ? l.t : (typeof g.t === "number" ? g.t : null);
+    return '<div class="studio-line '+(l.brk ? "brk " : "")+(i===STUDIO.cursor?"cur":(tapped?"set":"unset"))+'">'
+    + '<span class="ts'+(tapped ? "" : " est")+'"'+(t!==null ? ' data-play="'+i+'" title="hear this line"' : '')+'>'
+    +   (t===null ? "—:—" : (tapped ? "" : "~")+clock(t))+'</span>'
     + '<span class="tx">'+esc(l.x)+'</span>'
     + '<button class="btn quiet" data-redo="'+i+'" style="padding:2px 8px;font-size:12px">redo</button>'
-    + '</div>').join("");
+    + '</div>'; }).join("");
   document.querySelectorAll("[data-redo]").forEach(b=>{
     b.onclick = (e) => { e.stopPropagation(); STUDIO.cursor = +b.dataset.redo; drawStudioLines(); };
   });
+  document.querySelectorAll("[data-play]").forEach(el=>{
+    el.onclick = (e) => { e.stopPropagation(); const i=+el.dataset.play;
+      document.getElementById("tapPad").classList.remove("armed");
+      playSegment(guess[i].t, lineEnd({lines:guess}, i)); };
+  });
+  const save = document.getElementById("stSave");
+  if(save) save.textContent = !untapped ? "Save song"
+    : guess !== s.lines ? "Save · spread "+untapped+(untapped===1?" line":" lines")
+    : "Save song";
   const play = document.getElementById("stPlay");
   if(play) play.innerHTML = '<span class="glyph">▶</span> '
     + (STUDIO.cursor === 0 ? "Play from start" : "Play from line " + STUDIO.cursor);
   const hint = document.getElementById("tapHint");
   if(hint) hint.textContent = STUDIO.cursor >= s.lines.length
     ? "All lines timed. Save the song, or hit redo on any line."
-    : 'Next up — line '+(STUDIO.cursor+1)+': "'+s.lines[STUDIO.cursor].x.slice(0,42)+'"';
+    : 'Next up — line '+(STUDIO.cursor+1)+(s.lines[STUDIO.cursor].brk ? ' (starts a verse, worth tapping)' : '')+': "'+s.lines[STUDIO.cursor].x.slice(0,42)+'"';
 }
 
 /* ===================== practice ===================== */
@@ -1452,7 +1529,7 @@ function reviewLines(){
     const song = getSong(e.id);
     const line = song && song.lines && song.lines.find(l => norm(l.x) === norm(e.x));
     if(!line){ delete DB.review[reviewKey(e.id, e.x)]; return; }
-    out.push({ x:line.x, t:line.t, d:line.d, src:song });
+    out.push({ x:line.x, t:line.t, d:line.d, est:line.est, src:song });
   });
   return out;
 }
@@ -1554,8 +1631,9 @@ function viewPractice(){
 function paintSource(){
   const S=SESSION, el=document.getElementById("lsrc");
   if(!el) return;
-  const src = S.song.lines[S.i].src;
-  el.textContent = src ? "· from "+src.title+(src.artist ? " — "+src.artist : "") : "";
+  const line = S.song.lines[S.i], src = line.src;
+  el.textContent = (src ? "· from "+src.title+(src.artist ? " — "+src.artist : "") : "")
+                 + (line.est ? " · timing estimated" : "");
 }
 function paintRail(){
   const S=SESSION;
