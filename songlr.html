@@ -176,6 +176,17 @@ label.field > span{display:block;font-size:13px;font-weight:600;margin-bottom:6p
 }
 .add-tile:hover{border-color:var(--pen);color:var(--pen)}
 .add-tile .plus{font-size:30px;font-family:"Bodoni Moda",serif;line-height:1}
+.review-tile{
+  display:flex;align-items:center;gap:18px;width:100%;text-align:left;margin-bottom:22px;padding:18px 22px;
+  background:var(--paper);border:1px solid var(--edge);border-radius:14px;box-shadow:var(--shadow);color:var(--ink);cursor:pointer;
+}
+.review-tile:hover{border-color:var(--pen)}
+.review-tile .em{font-size:28px;line-height:1}
+.review-tile b{font-size:16px}
+.review-tile .go{margin-left:auto;color:var(--pen);font-weight:600;white-space:nowrap}
+.review-note{color:var(--ink-faint);font-size:13px;margin:-8px 0 20px}
+.sheet .prompt .src{color:var(--ink-soft);margin-left:8px}
+.linerow .src{color:var(--ink-faint);font-size:11.5px;white-space:nowrap}
 
 /* ============ the sheet (practice) ============ */
 .stage{max-width:720px;margin:0 auto}
@@ -420,7 +431,7 @@ label.field > span{display:block;font-size:13px;font-weight:600;margin-bottom:6p
 
 /* ===================== storage ===================== */
 const KEY = "songlr.v1";
-const BLANK = { v:1, xp:0, days:[], badges:[], best:{}, plays:0, songs:[] };
+const BLANK = { v:1, xp:0, days:[], badges:[], best:{}, plays:0, songs:[], review:{}, graduated:0 };
 let DB = load();
 
 function load(){
@@ -662,6 +673,8 @@ const BADGES = [
    has:d => Object.values(d.best).some(b => b.noRepeats)},
   {id:"nohint", em:"🧠", n:"De tête",           d:"Finish a song without asking for a single hint.",
    has:d => Object.values(d.best).some(b => b.noHints)},
+  {id:"revenant", em:"🔁", n:"Revenant",        d:"Master ten lines you once missed.",
+   has:d => (d.graduated||0) >= 10},
   {id:"ninety", em:"🏅", n:"Quasi parfait",     d:"Score 90% or better on any song.",
    has:d => Object.values(d.best).some(b => b.score >= 90)},
   {id:"ten",    em:"🎼", n:"Dix titres",        d:"Finish ten songs.",
@@ -677,6 +690,39 @@ function newBadges(){
   const gained = BADGES.filter(b => !DB.badges.includes(b.id) && b.has(DB));
   gained.forEach(b => DB.badges.push(b.id));
   return gained;
+}
+
+/* ===================== review ===================== */
+/* Lines you missed come back. A line scored under REVIEW_MISS joins the
+   review pile; it leaves once you have scored REVIEW_PASS or better on it on
+   two different days — a same-day repeat proves you remember, not that you
+   learned. Between those it is "due" again once REVIEW_GAP[streak] days have
+   passed: at once after a miss, the next day after one clean pass.
+
+   Lines are keyed by song and normalised text, not by index, so a song you
+   re-time or nudge keeps its history, and a chorus that repeats is one line. */
+const REVIEW_MISS = 60, REVIEW_PASS = 85, REVIEW_GAP = [0, 1];
+const reviewKey = (id, x) => id + "|" + norm(x);
+const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+
+/* Records one answered line. Returns true when the line graduates out. */
+function reviewNote(review, id, x, pct, day){
+  const k = reviewKey(id, x), e = review[k];
+  if(pct < REVIEW_MISS){
+    review[k] = { id, x, misses:(e ? e.misses : 0) + 1, streak:0, last:day };
+    return false;
+  }
+  if(!e || pct < REVIEW_PASS) return false;
+  if(e.streak > 0 && e.last === day) return false;   // already banked a pass today
+  e.streak++; e.last = day;
+  if(e.streak >= REVIEW_GAP.length){ delete review[k]; return true; }
+  return false;
+}
+/* The entries due on `day`, most-missed first, then longest-waiting. */
+function reviewDue(review, day){
+  return Object.values(review)
+    .filter(e => daysBetween(e.last, day) >= (REVIEW_GAP[e.streak] ?? 0))
+    .sort((a,b) => b.misses - a.misses || Date.parse(a.last) - Date.parse(b.last));
 }
 
 /* ===================== tiny helpers ===================== */
@@ -888,18 +934,26 @@ function viewLibrary(){
       +   '</span>'
       + '</span></button>';
   };
+  const due = reviewLines(), pending = Object.keys(DB.review).length;
   app().innerHTML =
     '<div class="page-head">'
     + '<div><span class="eyebrow">Listen · transcribe · score</span>'
     + '<h1>What are we learning today?</h1>'
     + '<p>Songlr plays one line at a time and asks you to write down what you hear. You get three repeats per song — spend them wisely.</p></div>'
     + '</div>'
+    + (due.length
+        ? '<button class="review-tile" id="reviewBtn"><span class="em">🔁</span>'
+          + '<span><b>Review · '+due.length+(due.length===1?" line":" lines")+' due</b><br>'
+          + '<span class="note">Lines you missed, from '+new Set(due.map(l=>l.src.id)).size+(new Set(due.map(l=>l.src.id)).size===1?" song":" songs")+'. They stay until you get them right on two different days.</span></span>'
+          + '<span class="go">Start →</span></button>'
+        : pending ? '<p class="review-note">🔁 Nothing to review today — '+pending+(pending===1?" line comes":" lines come")+' back tomorrow.</p>' : '')
     + '<div class="grid">'
     + songs.map(cardFor).join("")
     + '<button class="add-tile" id="addBtn"><span class="plus">+</span><span><b>Add a song</b><br><span class="note">Paste a YouTube link. Songlr finds the words and the timings.</span></span></button>'
     + '</div>';
 
   document.getElementById("addBtn").onclick = () => go("setup", {id:null});
+  const rb = document.getElementById("reviewBtn"); if(rb) rb.onclick = startReview;
   document.querySelectorAll("[data-song]").forEach(b=>{
     b.onclick = () => {
       const s = getSong(b.dataset.song);
@@ -1388,6 +1442,68 @@ function startSession(id){
   go("practice");
 }
 
+/* The review pile as playable lines: each due entry matched back to its song
+   by text, so it carries the song's current timing, and dropped (from the
+   pile too) when the song or the line no longer exists. */
+const REVIEW_MAX = 12;
+function reviewLines(){
+  const out = [];
+  reviewDue(DB.review, today()).forEach(e => {
+    const song = getSong(e.id);
+    const line = song && song.lines && song.lines.find(l => norm(l.x) === norm(e.x));
+    if(!line){ delete DB.review[reviewKey(e.id, e.x)]; return; }
+    out.push({ x:line.x, t:line.t, d:line.d, src:song });
+  });
+  return out;
+}
+/* A review is a session over a stitched-together song: every line remembers
+   where it came from, and the player follows it from song to song. */
+function startReview(){
+  const lines = reviewLines().slice(0, REVIEW_MAX);
+  if(!lines.length){ toast("Nothing to review right now"); return go("library"); }
+  const songs = new Set(lines.map(l => l.src.id)).size;
+  const song = { id:"review", kind:"mixed", title:"Review", lines,
+                 artist: lines.length+" lines from "+songs+(songs===1?" song":" songs") };
+  SESSION = { song, i:0, repeats:3, heard:false, results:[], hints:[], rate:1, revealed:false, playing:false };
+  go("practice");
+}
+const lineSource = (S, i) => S.song.lines[i].src || S.song;
+
+/* The player box for whichever song the current line belongs to. */
+function playerWrapHTML(src){
+  return src.kind==="yt"
+    ? '<div class="player-wrap" data-yt="'+esc(src.yt)+'"><div id="ytbox"></div>'
+      + '<div class="veil" id="veil"><div class="bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>'
+      + '<div class="hint">Video hidden so the lyrics stay a secret</div>'
+      + '<button class="btn quiet" id="showVid">show video</button></div></div>'
+    : '<div class="player-wrap voice"><div class="voicebar">'
+      + '<div class="bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>'
+      + '<span class="hint">Spoken aloud by your browser</span></div></div>';
+}
+function mountWrap(src){
+  const veil=$("#veil");
+  if(veil) $("#showVid").onclick = () => veil.classList.toggle("off");
+  if(src.kind!=="yt") return;
+  const S=SESSION;
+  mountPlayer(src.yt, "ytbox").then(()=>{ try{player.setPlaybackRate(S.rate)}catch(e){} })
+    .catch(()=>{
+      const w=document.querySelector(".player-wrap");
+      if(w) w.innerHTML='<div style="padding:24px;background:var(--paper);color:var(--ink-soft);font-size:14px">'
+        +'The YouTube player is blocked in this context. Save this file and open it directly in Chrome, Safari or Firefox.</div>';
+    });
+}
+/* Called when the line changes: if it belongs to a different song, swap the
+   player box for that song's. Otherwise leave the player exactly as it is. */
+function followSource(){
+  const S=SESSION, src=lineSource(S, S.i), wrap=document.querySelector(".player-wrap");
+  if(!wrap) return;
+  const same = src.kind==="yt" ? wrap.dataset.yt === src.yt : wrap.classList.contains("voice");
+  if(same) return;
+  stopAll();
+  wrap.outerHTML = playerWrapHTML(src);
+  mountWrap(src);
+}
+
 function viewPractice(){
   const S = SESSION, s = S.song;
   app().innerHTML =
@@ -1397,21 +1513,14 @@ function viewPractice(){
     +   '<div><div class="t">'+esc(s.title)+'</div><div class="a">'+esc(s.artist||"")+'</div></div>'
     + '</div>'
     + '<div class="progress-rail" id="rail"></div>'
-    + (s.kind==="yt"
-        ? '<div class="player-wrap"><div id="ytbox"></div>'
-          + '<div class="veil" id="veil"><div class="bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>'
-          + '<div class="hint">Video hidden so the lyrics stay a secret</div>'
-          + '<button class="btn quiet" id="showVid">show video</button></div></div>'
-        : '<div class="player-wrap voice"><div class="voicebar">'
-          + '<div class="bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>'
-          + '<span class="hint">Spoken aloud by your browser</span></div></div>')
+    + playerWrapHTML(lineSource(S, 0))
     + '<div class="transport">'
     +   '<button class="playbtn" id="play"><span class="glyph">▶</span> <span id="playLabel">Play line 1</span></button>'
     +   '<div class="repeats"><span>repeats</span><span class="pips" id="pips"></span></div>'
     +   '<div class="speed"><button data-rate="0.75">0.75×</button><button data-rate="1">1×</button></div>'
     + '</div>'
     + '<div class="sheet">'
-    +   '<div class="prompt">Line <b id="lnum">1</b> of '+s.lines.length+' — write what you hear</div>'
+    +   '<div class="prompt">Line <b id="lnum">1</b> of '+s.lines.length+' — write what you hear<span class="src" id="lsrc"></span></div>'
     +   '<div class="hintrow"><button type="button" id="hint"></button><span class="hint-text" id="hintText"></span></div>'
     +   '<textarea id="answer" rows="2" spellcheck="false" autocomplete="off" placeholder="…"></textarea>'
     +   '<div class="sheet-foot">'
@@ -1426,8 +1535,6 @@ function viewPractice(){
   $("#check").onclick = checkLine;
   $("#hint").onclick = takeHint;
   $("#play").onclick = playCurrent;
-  const veil=$("#veil");
-  if(veil) $("#showVid").onclick = () => veil.classList.toggle("off");
   document.querySelectorAll("[data-rate]").forEach(b=>{
     b.setAttribute("aria-pressed", String(+b.dataset.rate === S.rate));
     b.onclick = () => {
@@ -1440,16 +1547,15 @@ function viewPractice(){
   ta.addEventListener("keydown", e=>{
     if(e.key==="Enter" && !e.shiftKey){ e.preventDefault(); checkLine(); }
   });
-  paintRail(); paintPips(); paintHint(); ta.focus();
-
-  if(s.kind==="yt"){
-    mountPlayer(s.yt, "ytbox").then(()=>{ try{player.setPlaybackRate(S.rate)}catch(e){} })
-      .catch(()=>{
-        const w=document.querySelector(".player-wrap");
-        if(w) w.innerHTML='<div style="padding:24px;background:var(--paper);color:var(--ink-soft);font-size:14px">'
-          +'The YouTube player is blocked in this context. Save this file and open it directly in Chrome, Safari or Firefox.</div>';
-      });
-  }
+  paintRail(); paintPips(); paintHint(); paintSource(); ta.focus();
+  mountWrap(lineSource(S, 0));
+}
+/* In a review, say which song the line is from. */
+function paintSource(){
+  const S=SESSION, el=document.getElementById("lsrc");
+  if(!el) return;
+  const src = S.song.lines[S.i].src;
+  el.textContent = src ? "· from "+src.title+(src.artist ? " — "+src.artist : "") : "";
 }
 function paintRail(){
   const S=SESSION;
@@ -1482,10 +1588,11 @@ function playCurrent(){
     wrap && wrap.classList.remove("playing");
     if(ok === false && charged){ S.repeats++; paintPips(); label(); }
   };
-  if(s.kind==="tts"){
-    speak(s.lines[i].x, s.voice||"fr-FR", S.rate*0.92, done);
+  const src = lineSource(S, i);
+  if(src.kind==="tts"){
+    speak(s.lines[i].x, src.voice||"fr-FR", S.rate*0.92, done);
   } else {
-    const off = s.offset || 0;
+    const off = src.offset || 0;
     playSegment(s.lines[i].t + off, lineEnd(s,i) + off, done);
   }
   label();
@@ -1538,7 +1645,7 @@ function checkLine(){
   showVerdict(S.results[i]);
 }
 function showVerdict(r){
-  const S=SESSION, s=S.song, i=S.i, pct=r.pct, g=r;
+  const S=SESSION, s=S.song, i=S.i, pct=r.pct, g=r, src=lineSource(S, i);
   const last = i >= s.lines.length-1;
   const head = r.revealed
     ? '<span class="verdict-score" style="color:var(--ink-faint)">—</span>'
@@ -1564,20 +1671,20 @@ function showVerdict(r){
     +   (g.ops.some(o=>o.k==="skip") ? '<span><i style="background:var(--ink-faint)"></i>not required</span>' : '')
     +   '</div>' : '')
     + '<div style="display:flex;gap:10px;margin-top:4px"><button class="btn" id="next">'+(last?"See your score":"Next line →")+'</button></div>'
-    + (s.kind==="yt" ? '<div class="nudge"><span>Audio drifting?</span>'
+    + (src.kind==="yt" ? '<div class="nudge"><span>Audio drifting?</span>'
         + '<button data-nudge="-0.4">−0.4s</button>'
-        + '<span class="clock">'+(((s.offset||0)>=0?"+":"")+(s.offset||0).toFixed(1))+'s</span>'
+        + '<span class="clock">'+(((src.offset||0)>=0?"+":"")+(src.offset||0).toFixed(1))+'s</span>'
         + '<button data-nudge="0.4">+0.4s</button>'
         + '<span>shifts the whole song</span></div>' : '')
     + '</div>';
   document.getElementById("next").onclick = nextLine;
   document.querySelectorAll("[data-nudge]").forEach(b=>{
     b.onclick = () => {
-      s.offset = Math.round(((s.offset||0) + parseFloat(b.dataset.nudge))*10)/10;
-      upsertSong(s);
+      src.offset = Math.round(((src.offset||0) + parseFloat(b.dataset.nudge))*10)/10;
+      upsertSong(src);
       const c = document.querySelector(".nudge .clock");
-      if(c) c.textContent = (s.offset>=0?"+":"")+s.offset.toFixed(1)+"s";
-      toast("Whole song shifted "+(s.offset>=0?"+":"")+s.offset.toFixed(1)+"s");
+      if(c) c.textContent = (src.offset>=0?"+":"")+src.offset.toFixed(1)+"s";
+      toast("Whole song shifted "+(src.offset>=0?"+":"")+src.offset.toFixed(1)+"s");
     };
   });
   document.getElementById("check").disabled = true;
@@ -1592,7 +1699,7 @@ function nextLine(){
   document.getElementById("verdict").innerHTML="";
   document.getElementById("lnum").textContent = S.i+1;
   document.getElementById("playLabel").textContent = "Play line "+(S.i+1);
-  paintRail(); paintHint(); ta.focus();
+  paintRail(); paintHint(); paintSource(); followSource(); ta.focus();
   window.scrollTo({top:0,behavior:"smooth"});
 }
 
@@ -1610,8 +1717,23 @@ function finishSession(){
   const xp = Math.max(0, Math.round(score * (0.5 + s.lines.length*0.08)) + perfect*8 + S.repeats*12 - hintCost);
 
   DB.xp += xp;
-  DB.plays += 1;
   markDay();
+  const day = today();
+  let graduated = 0;
+  S.results.forEach((r,i) => {
+    if(!r) return;
+    const src = lineSource(S, i);
+    if(reviewNote(DB.review, src.id, r.truth, r.pct, day)) graduated++;
+  });
+  DB.graduated = (DB.graduated||0) + graduated;
+  const review = s.id === "review";
+  if(review){
+    const gained = newBadges();
+    save();
+    SESSION.summary = { score, xp, perfect, noRepeats, hints, isBest:false, gained, graduated, review:true };
+    return go("results");
+  }
+  DB.plays += 1;
   const prev = DB.best[s.id];
   const isBest = !prev || score > prev.score;
   DB.best[s.id] = {
@@ -1625,7 +1747,7 @@ function finishSession(){
   };
   const gained = newBadges();
   save();
-  SESSION.summary = { score, xp, perfect, noRepeats, hints, isBest, gained };
+  SESSION.summary = { score, xp, perfect, noRepeats, hints, isBest, gained, graduated };
   go("results");
 }
 
@@ -1641,6 +1763,7 @@ function viewResults(){
     +   '<div class="stat"><b>'+sum.perfect+'/'+s.lines.length+'</b><span>perfect lines</span></div>'
     +   '<div class="stat"><b>'+(3-S.repeats)+'</b><span>repeats used</span></div>'
     +   '<div class="stat"><b>'+sum.hints+'</b><span>hints taken</span></div>'
+    +   (sum.graduated ? '<div class="stat"><b>'+sum.graduated+'</b><span>lines mastered</span></div>' : '')
     + '</div>'
     + (sum.gained.length ? '<div class="badge-pop">'+ sum.gained.map((b,i)=>
         '<div class="badge-new" style="animation-delay:'+(i*0.12)+'s"><span class="em" style="font-size:26px">'+b.em+'</span>'
@@ -1649,14 +1772,16 @@ function viewResults(){
     + S.results.map((r,i)=>
         '<div class="linerow"><span class="pct" style="color:'+(r.revealed?"var(--ink-faint)":scoreColor(r.pct))+'">'+(r.revealed?"seen":r.pct+"%")+'</span>'
         +'<span class="bar"><i style="width:'+r.pct+'%;background:'+scoreColor(r.pct)+'"></i></span>'
-        +'<span class="txt">'+esc(r.truth)+'</span></div>').join("")
+        +'<span class="txt">'+esc(r.truth)+'</span>'
+        +(s.lines[i].src ? '<span class="src">'+esc(s.lines[i].src.title)+'</span>' : '')+'</div>').join("")
     + '</div>'
     + '<div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">'
-    +   '<button class="btn" id="again">Try again</button>'
+    +   (sum.review ? (reviewLines().length ? '<button class="btn" id="again">Review more</button>' : '')
+                     : '<button class="btn" id="again">Try again</button>')
     +   '<button class="btn ghost" id="toLib">Library</button>'
     +   '<button class="btn ghost" id="toProf">Profile</button>'
     + '</div></div>';
-  $("#again").onclick = () => startSession(s.id);
+  const again = $("#again"); if(again) again.onclick = () => sum.review ? startReview() : startSession(s.id);
   $("#toLib").onclick = () => go("library");
   $("#toProf").onclick = () => go("profile");
 }
@@ -1678,6 +1803,7 @@ function viewProfile(){
     +   '<div class="stat"><b>'+DB.plays+'</b><span>songs done</span></div>'
     +   '<div class="stat"><b>'+earned.length+'/'+BADGES.length+'</b><span>badges</span></div>'
     +   '<div class="stat"><b>'+DB.days.length+'</b><span>days practised</span></div>'
+    +   '<div class="stat"><b>'+Object.keys(DB.review).length+'</b><span>lines in review</span></div>'
     + '</div>'
     + '<h2 class="section-t">Top scores</h2>'
     + (bests.length
