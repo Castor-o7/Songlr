@@ -269,6 +269,7 @@ label.field > span{display:block;font-size:13px;font-weight:600;margin-bottom:6p
 .speed{margin-left:auto;display:flex;gap:3px;border:1px solid var(--edge);border-radius:99px;padding:3px;background:var(--paper)}
 .speed button{background:none;border:0;border-radius:99px;padding:4px 11px;font-size:12.5px;font-weight:500;color:var(--ink-soft);font-family:"IBM Plex Mono",monospace}
 .speed button[aria-pressed="true"]{background:var(--pen);color:#fff}
+.voicepick{margin-left:8px;max-width:min(60vw,280px);background:var(--paper);color:var(--ink);border:1px solid var(--edge);border-radius:8px;padding:4px 8px;font-size:13px}
 
 /* ruled paper */
 .sheet{
@@ -476,7 +477,7 @@ label.field > span{display:block;font-size:13px;font-weight:600;margin-bottom:6p
 
 /* ===================== storage ===================== */
 const KEY = "songlr.v1";
-const BLANK = { v:1, xp:0, days:[], badges:[], best:{}, plays:0, songs:[], review:{}, graduated:0, coached:false, dayXp:{}, goal:50 };
+const BLANK = { v:1, xp:0, days:[], badges:[], best:{}, plays:0, songs:[], review:{}, graduated:0, coached:false, dayXp:{}, goal:50, voices:{} };
 let DB = load();
 
 function load(){
@@ -1116,39 +1117,57 @@ function playSegment(from, to, onEnd){
      A player that has not started yet is the one case with no stale position to
      leak, and seeking it while paused may never move the clock at all — so
      there we do the old thing, and it is safe there. */
-  const CUE_NEAR = 1.2, CUE_RETRY = 1400, CUE_TRIES = 3;
-  let landed = false, tries = 0, asked = 0;
+  /* And once playing, the clock has to be *seen* inside the line before we
+     trust it: a fresh player can ignore its first seek and play from the
+     start, and a clock that jumps away mid-line (a buffering restart, a stray
+     seek) or never reaches the end means what is playing is not the line.
+     Either way we stop and hand the repeat back; the sheet must never be
+     asking about one line while the ear gets the next. */
+  const CUE_NEAR = 1.2, CUE_RETRY = 1400, CUE_TRIES = 3, STRAY = 1.5;
+  const CAP = ((to - from) * 2 + 4) * 1000;     // wall-clock: room for half speed, then no more
+  let landed = false, seen = false, tries = 0, asked = 0, playedAt = 0, lastT = null;
+  const lost = (why) => { toast(why); end(false); };
 
   const cue = () => {
-    tries++; asked = Date.now();
+    tries++; asked = Date.now(); seen = false;
     try{
       const st = player.getPlayerState ? player.getPlayerState() : -1;
       if(st === 1 || st === 2 || st === 3){       // playing, paused, buffering
-        player.pauseVideo(); player.seekTo(from, true);
+        player.pauseVideo(); player.seekTo(from, true); landed = false;
       } else {                                    // unstarted, cued, ended
-        player.seekTo(from, true); player.playVideo(); landed = true;
+        player.seekTo(from, true); player.playVideo(); landed = true; playedAt = Date.now();
       }
     }catch(e){ end(false); }
   };
   cue();
   if(dead) return;                               // the very first cue threw
 
+  const near = (t) => t >= from - 0.35 && t < from + CUE_NEAR;
   watchTimer = setInterval(()=>{
     let t; try{ t = player.getCurrentTime(); }catch(e){ return; }
     if(!landed){
-      if(t >= from - 0.35 && t < from + CUE_NEAR){
-        landed = true;
+      if(near(t)){
+        landed = true; seen = true; playedAt = Date.now();
         try{ player.playVideo(); }catch(e){ return void end(false); }
       } else if(Date.now() - asked >= CUE_RETRY){
-        if(tries >= CUE_TRIES){
-          toast("Could not cue that line — try Repeat");
-          return void end(false);
-        }
+        if(tries >= CUE_TRIES) return void lost("Could not cue that line — try Repeat");
         cue();
       }
       return;
     }
-    if(t >= to) end(true);
+    if(!seen){                                   // playing from a fresh start: did the seek take?
+      if(near(t) || (t > from && t < to)) seen = true;
+      else if((t !== lastT && Date.now() - asked >= 300) || Date.now() - asked >= CUE_RETRY){
+        /* the clock is moving, and not here: it is playing the wrong part */
+        if(tries >= CUE_TRIES) return void lost("Could not cue that line — try Repeat");
+        cue();                                   // playing now, so this takes the paused path
+      }
+      lastT = t;
+      return;
+    }
+    if(t >= to && t < to + STRAY) return void end(true);
+    if(t < from - STRAY || t >= to + STRAY) return void lost("Lost the line — try Repeat");
+    if(Date.now() - playedAt > CAP) return void lost("Lost track of the line — try Repeat");
   }, 60);
 }
 function stopAll(){
@@ -1158,12 +1177,40 @@ function stopAll(){
 }
 
 /* ===================== speech (warm-ups) ===================== */
+/* Which voice. Browsers list every voice the system has, novelty ones
+   included, and the first French voice on a Mac may well be "Grandma". Rank
+   them: a voice for the exact locale beats one for the language; enhanced,
+   premium and neural voices beat compact ones; names known to be clear get a
+   nudge; the joke voices go last. A voice the user picked always wins. */
+const NOVELTY = /^(eddy|flo|grandma|grandpa|reed|rocko|sandy|shelley|albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|fred|junior|kathy|ralph)\b/i;
+const CLEAR = /^(thomas|audrey|aur[eé]lie|am[eé]lie|jacques|nicolas|c[eé]line|m[oó]nica|paulina|jorge|juan|diego|marisol|isabela|luc[ií]a|luciana|montserrat)\b/i;
+function voiceRank(v, want){
+  const lang = String(v.lang||"").replace("_","-").toLowerCase(), w = String(want||"").toLowerCase();
+  if(!lang.startsWith(w.slice(0,2))) return -1;
+  let r = 10;
+  if(lang === w) r += 30;
+  if(NOVELTY.test(v.name)) r -= 100;
+  if(/enhanced|premium|natural|neural|siri/i.test(v.name)) r += 40;
+  if(/google/i.test(v.name)) r += 25;
+  if(CLEAR.test(v.name)) r += 15;
+  if(v.localService) r += 3;
+  return r;
+}
+function voicesFor(want){
+  let all = []; try{ all = speechSynthesis.getVoices(); }catch(e){}
+  return all.map(v => ({v, r: voiceRank(v, want)})).filter(x => x.r >= 0)
+            .sort((a,b) => b.r - a.r || a.v.name.localeCompare(b.v.name)).map(x => x.v);
+}
+function pickVoice(want){
+  const list = voicesFor(want), chosen = (DB.voices||{})[want.slice(0,2)];
+  return list.find(v => v.voiceURI === chosen) || list[0] || null;
+}
 function speak(text, voiceLang, rate, onEnd){
   try{
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
     u.lang = voiceLang; u.rate = rate;
-    const v = speechSynthesis.getVoices().find(v => v.lang && v.lang.replace("_","-").toLowerCase().startsWith(voiceLang.slice(0,2)));
+    const v = pickVoice(voiceLang);
     if(v) u.voice = v;
     u.onend = () => onEnd && onEnd();
     u.onerror = () => onEnd && onEnd();
@@ -1171,7 +1218,7 @@ function speak(text, voiceLang, rate, onEnd){
     return !!v || true;
   }catch(e){ onEnd && onEnd(); return false; }
 }
-try{ speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = ()=>{}; }catch(e){}
+try{ speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => paintVoices(); }catch(e){}
 
 /* ===================== router ===================== */
 let VIEW = {name:"library"};
@@ -1278,6 +1325,7 @@ function viewSetup(arg){
   };
   STUDIO = { song:s, phase:"paste", candidates:[], msg:"", want:null, duration:0 };
   if(s.yt && s.lines && s.lines.length && !isTimed(s)){ STUDIO.phase = "manual"; STUDIO.cursor = 0; }
+  else if(s.yt && isTimed(s)) STUDIO.phase = "ready";     // a song you already have: calibrate, or redo lines
   drawSetup();
   if(s.yt && !(s.lines && s.lines.length)) lookUp(s.yt);
 }
@@ -1562,6 +1610,7 @@ function drawSetup(){
       +   '<input type="text" id="f-lang" value="'+esc(s.lang||"")+'"></label>'
       + '<div style="display:flex;gap:10px;margin-top:6px;flex-wrap:wrap">'
       +   '<button class="btn" id="startNow">Start transcribing</button>'
+      +   '<button class="btn ghost" id="editLines">Edit lines or redo timings</button>'
       +   '<button class="btn ghost" id="cancelSetup">Back to library</button>'
       + '</div></div>';
   }
@@ -1603,6 +1652,7 @@ function drawSetup(){
   const yt = $("#f-yt");
   if(yt) yt.addEventListener("keydown", e => { if(e.key==="Enter"){ e.preventDefault(); $("#doFetch").click(); } });
   on("#goManual", () => { STUDIO.phase = "manual"; if(!s.lines.length) s.lines=[]; drawSetup(); });
+  on("#editLines", () => { STUDIO.phase = "manual"; STUDIO.cursor = 0; drawSetup(); });
   document.querySelectorAll("[data-pick]").forEach(b => b.onclick = () => accept(S.candidates[+b.dataset.pick]));
 
   if(S.phase === "ready"){
@@ -1824,14 +1874,26 @@ function playerWrapHTML(src){
       + '<div class="veil" id="veil"><div class="bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>'
       + '<div class="hint">Video hidden so the lyrics stay a secret</div>'
       + '<button class="btn quiet" id="showVid">show video</button></div></div>'
-    : '<div class="player-wrap voice"><div class="voicebar">'
+    : '<div class="player-wrap voice" data-voice="'+esc(src.voice||"fr-FR")+'"><div class="voicebar">'
       + '<div class="bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>'
-      + '<span class="hint">Spoken aloud by your browser</span></div></div>';
+      + '<span class="hint">Spoken by</span><select class="voicepick" id="voicePick" title="Choose a voice"></select></div></div>';
+}
+/* The voice menu for a spoken song: the browser's voices for this language,
+   best first. Voices can arrive late, so this is also called when they do. */
+function paintVoices(){
+  const sel = document.getElementById("voicePick"), wrap = document.querySelector(".player-wrap.voice");
+  if(!sel || !wrap) return;
+  const want = wrap.dataset.voice || "fr-FR", list = voicesFor(want), cur = pickVoice(want);
+  if(!list.length){ sel.innerHTML = '<option>your browser</option>'; sel.disabled = true; return; }
+  sel.disabled = false;
+  sel.innerHTML = list.map(v => '<option value="'+esc(v.voiceURI)+'"'+(cur && v.voiceURI===cur.voiceURI ? " selected" : "")+'>'
+    + esc(v.name.replace(/\s*\((French|Spanish)[^)]*\)/, "")) + (NOVELTY.test(v.name) ? " (novelty)" : "") + ' · '+esc(v.lang.replace("_","-"))+'</option>').join("");
+  sel.onchange = () => { (DB.voices = DB.voices||{})[want.slice(0,2)] = sel.value; save(); stopAll(); };
 }
 function mountWrap(src){
   const veil=$("#veil");
   if(veil) $("#showVid").onclick = () => veil.classList.toggle("off");
-  if(src.kind!=="yt") return;
+  if(src.kind!=="yt") return paintVoices();
   const S=SESSION;
   mountPlayer(src.yt, "ytbox").then(()=>{ try{player.setPlaybackRate(S.rate)}catch(e){} })
     .catch(()=>{
@@ -1858,7 +1920,8 @@ function viewPractice(){
     '<div class="stage">'
     + '<div class="stage-head">'
     +   '<button class="btn quiet" id="quit">← Library</button>'
-    +   '<div><div class="t">'+esc(s.title)+'</div><div class="a">'+esc(s.artist||"")+'</div></div>'
+    +   '<div style="flex:1"><div class="t">'+esc(s.title)+'</div><div class="a">'+esc(s.artist||"")+'</div></div>'
+    +   (s.kind==="yt" ? '<button class="btn quiet" id="tune" title="Preview line 1, shift the whole song, or redo a line">Adjust timing</button>' : '')
     + '</div>'
     + '<div class="progress-rail" id="rail"></div>'
     + playerWrapHTML(lineSource(S, 0))
@@ -1881,6 +1944,7 @@ function viewPractice(){
     + '</div>';
 
   $("#quit").onclick = () => { stopAll(); go("library"); };
+  const tune = $("#tune"); if(tune) tune.onclick = () => { stopAll(); go("setup", {id:s.id}); };
   $("#check").onclick = checkLine;
   $("#hint").onclick = takeHint;
   $("#carry").onclick = carryLine;

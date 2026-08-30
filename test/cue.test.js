@@ -39,8 +39,8 @@ const build = new Function("player", "toast", `
    the new position, and Infinity is a seek that is never answered. A player
    that has not started yet has no audible position to leak, so its seek takes
    effect before the first frame — as the real IFrame API does. */
-function makePlayer({ pos, state, seekLag }){
-  let playing = state === 1, target = null, targetAt = 0, ticker = null;
+function makePlayer({ pos, state, seekLag, ignoreFirstSeek, jumpTo, freezeAt }){
+  let playing = state === 1, target = null, targetAt = 0, ticker = null, seeks = 0, jumped = false;
   const p = {
     getPlayerState: () => state,
     getCurrentTime: () => {
@@ -50,6 +50,8 @@ function makePlayer({ pos, state, seekLag }){
       return pos;
     },
     seekTo: (t) => {
+      seeks++;
+      if(ignoreFirstSeek && seeks === 1) return;       // a fresh player that plays from the top anyway
       if(state === -1 || state === 5 || state === 0){ pos = t; return; }
       target = t; targetAt = Date.now();
     },
@@ -57,7 +59,12 @@ function makePlayer({ pos, state, seekLag }){
     pauseVideo: () => { playing = false; state = 2; },
     stop: () => clearInterval(ticker),
   };
-  ticker = setInterval(() => { if(playing) pos += 0.02; }, 20);
+  ticker = setInterval(() => {
+    if(!playing) return;
+    if(freezeAt !== undefined && pos >= freezeAt) return;      // the clock stops reporting
+    pos += 0.02;
+    if(jumpTo !== undefined && !jumped && pos >= FROM + 1){ pos = jumpTo; jumped = true; }  // a mid-line jump
+  }, 20);
   return p;
 }
 
@@ -74,6 +81,15 @@ const CASES = [
     cfg: { pos: 61.5,  state:  2, seekLag: 900 },      ok: true },
   { name: "next line, paused just before it starts",
     cfg: { pos: 59.88, state:  2, seekLag: 150 },      ok: true },
+  /* The three ways the audio can drift off the line once it is playing. What
+     was heard before the guard fired cannot be unheard, so these only insist
+     that it stopped and said so — strayOk — not that nothing strayed. */
+  { name: "fresh player ignores its first seek and plays from the top",
+    cfg: { pos: 0, state: -1, seekLag: 120, ignoreFirstSeek: true }, ok: true, strayOk: true },
+  { name: "clock jumps away mid-line",
+    cfg: { pos: 210, state: 2, seekLag: 150, jumpTo: 90 },  ok: false, strayOk: true, quick: true },
+  { name: "clock freezes mid-line",
+    cfg: { pos: 210, state: 2, seekLag: 150, freezeAt: 61 }, ok: false, quick: true },
 ];
 
 const FROM = 60, TO = 63;
@@ -81,6 +97,7 @@ const FROM = 60, TO = 63;
 function run(c){
   return new Promise(res => {
     const player = makePlayer(c.cfg);
+    const t0 = Date.now();
     const toasts = [];
     const heard = [];
     const probe = setInterval(() => {
@@ -101,7 +118,9 @@ function run(c){
 
       const fails = [];
       if(ok !== c.ok)     fails.push(`reported ok=${ok}, wanted ${c.ok}`);
-      if(strayed.length)  fails.push(`played ${strayed.length} sample(s) outside the line, e.g. ${strayed[0].toFixed(2)}s`);
+      if(strayed.length && !c.strayOk) fails.push(`played ${strayed.length} sample(s) outside the line, e.g. ${strayed[0].toFixed(2)}s`);
+      if(c.strayOk && strayed.length > 20) fails.push(`kept playing outside the line for ${strayed.length} samples`);
+      if(c.quick && Date.now() - t0 > (TO - FROM) * 2000 + 4500) fails.push("took too long to give up");
       if(late)            fails.push(`started at ${first === null ? "never" : first.toFixed(2) + "s"}, wanted ${FROM}s`);
       if(!c.ok && !toasts.length) fails.push("gave up without telling anyone");
 
