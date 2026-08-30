@@ -738,6 +738,28 @@ function refTokens(s){
    nothing in it you could be asked to write down. */
 function hasRequiredWords(s){ return refTokens(s).some(t => !t.opt); }
 
+/* What a word sounds like, roughly, in a given language — so that a spelling
+   that is wrong on paper but right to the ear ("toi" for "toit", "baca" for
+   "vaca") counts as a near miss rather than a miss. Applied to both sides
+   after norm(), so accents are already gone; each rule folds a distinction
+   a learner cannot hear. Order matters: digraphs before their letters. */
+const SOUND = {
+  fr: [[/ph/g,"f"], [/h/g,""], [/qu/g,"k"], [/c(?=[eiy])/g,"s"], [/c/g,"k"], [/ss/g,"s"],
+       [/eau|au/g,"o"], [/ou/g,"u"], [/(ai|ei|i|u|y)(n|m)(?![aeiouy])/g,"ẽ"], [/(a|e)(n|m)(?![aeiouy])/g,"ã"],
+       [/o(n|m)(?![aeiouy])/g,"õ"], [/ai|ei/g,"e"], [/y/g,"i"], [/er$|ez$|es$/,"e"],
+       [/[tdsxzpg]$/,""], [/(.)\1/g,"$1"]],
+  es: [[/v/g,"b"], [/ll/g,"y"], [/h/g,""], [/z/g,"s"], [/c(?=[ei])/g,"s"], [/qu/g,"k"], [/c/g,"k"],
+       [/g(?=[ei])/g,"j"], [/(.)\1/g,"$1"]]
+};
+function langKey(lang){
+  const l = String(lang||"").toLowerCase();
+  return /^fr|fran/.test(l) ? "fr" : /^es|spa|espa/.test(l) ? "es" : null;
+}
+function soundKey(w, lang){
+  const rules = SOUND[lang]; if(!rules) return w;
+  return rules.reduce((x,[re,to]) => x.replace(re,to), w);
+}
+
 function lev(a,b){
   if(a===b) return 0;
   const m=a.length, n=b.length;
@@ -759,16 +781,20 @@ function sim(a,b){
 }
 
 /* forgiving word alignment -> {score 0..1, ops:[...]} */
-function grade(ref, hyp){
+function grade(ref, hyp, lang){
   const marks = refTokens(ref);
   const R = marks.map(t=>t.w), opt = marks.map(t=>t.opt), H = tokens(hyp);
   if(!R.length) return { score:0, ops:[] };
   const NEAR = 0.62;                       // "you heard the word, spelling wobbled"
+  /* A word that sounds right in this language is a near miss even when the
+     letters are far apart: the ear did its job. */
+  const L = langKey(lang), SOUNDS = 0.8;
+  const simL = (a,b) => { const s = sim(a,b); return s >= NEAR || !L || soundKey(a,L) !== soundKey(b,L) ? s : SOUNDS; };
   /* Leaving out a bracketed word is allowed, but not quite free: at zero the
      aligner would drop optional words it could perfectly well have matched,
      and you would lose the credit for having written them down. */
   const SKIP = 0.05;
-  const cost = (i,j) => { const s = sim(R[i],H[j]); return s>=NEAR ? (1-s)*0.5 : 1.05; };
+  const cost = (i,j) => { const s = simL(R[i],H[j]); return s>=NEAR ? (1-s)*0.5 : 1.05; };
   const drop = (i) => opt[i] ? SKIP : 1;
   const m=R.length, n=H.length;
   const D = Array.from({length:m+1},()=>new Array(n+1).fill(0));
@@ -780,10 +806,10 @@ function grade(ref, hyp){
   const ops=[]; let i=m, j=n, credit=0, optTaken=0;
   while(i>0 || j>0){
     if(i>0 && j>0 && Math.abs(D[i][j] - (D[i-1][j-1]+cost(i-1,j-1))) < 1e-9){
-      const s = sim(R[i-1],H[j-1]);
+      const s = simL(R[i-1],H[j-1]);
       if(opt[i-1]) optTaken++;             // you wrote it, so it counts for you
       if(s===1){ ops.push({k:"ok", w:H[j-1], i:i-1}); credit += 1; }
-      else if(s>=NEAR){ ops.push({k:"near", w:H[j-1], t:R[i-1], i:i-1}); credit += s; }
+      else if(s>=NEAR){ ops.push({k:"near", w:H[j-1], t:R[i-1], i:i-1, snd: sim(R[i-1],H[j-1]) < NEAR}); credit += s; }
       else ops.push({k:"bad", w:H[j-1], t:R[i-1], i:i-1});
       i--; j--;
     } else if(j>0 && Math.abs(D[i][j]-(D[i][j-1]+1))<1e-9){
@@ -1992,7 +2018,7 @@ function revealLine(){
   const S=SESSION, s=S.song, i=S.i;
   stopAll();
   const typed = document.getElementById("answer").value;
-  const ops = typed.trim() ? grade(s.lines[i].x, typed).ops : [];
+  const ops = typed.trim() ? grade(s.lines[i].x, typed, lineSource(S, i).lang).ops : [];
   S.results[i] = { pct:0, ops, typed, truth:s.lines[i].x, hint:3, revealed:true };
   paintRail(); paintHint();
   showVerdict(S.results[i]);
@@ -2004,7 +2030,7 @@ function checkLine(){
   const typed = document.getElementById("answer").value;
   if(!typed.trim()){ toast("Write what you hear first — a guess still scores"); return; }
   stopAll();
-  const g = grade(s.lines[i].x, typed);
+  const g = grade(s.lines[i].x, typed, lineSource(S, i).lang);
   const pct = Math.round(g.score*100);
   S.results[i] = { pct, ops:g.ops, typed, truth:s.lines[i].x, hint:S.hints[i]||0 };
   paintRail(); paintHint(); coach("marked");
@@ -2041,7 +2067,7 @@ function showVerdict(r){
     + (g.ops.length ? '<div class="diff">'+ g.ops.map(o=>{
         const at = typeof o.i === "number" ? ' data-i="'+o.i+'"' : '';
         if(o.k==="ok")    return '<span class="w ok"'+at+' title="hear this word">'+esc(o.w)+'</span>';
-        if(o.k==="near")  return '<span class="w near"'+at+' title="you wrote it close — tap to hear it">'+esc(o.w)+'</span>';
+        if(o.k==="near")  return '<span class="w near"'+at+' title="'+(o.snd ? "sounds right — check the spelling" : "you wrote it close")+' — tap to hear it">'+esc(o.w)+'</span>';
         if(o.k==="bad")   return '<span class="w bad"'+at+' title="hear this word">'+esc(o.w)+'</span>';
         if(o.k==="extra") return '<span class="w extra">'+esc(o.w)+'</span>';
         if(o.k==="skip")  return '<span class="w skip"'+at+' title="backing vocal — you were not asked for it">'+esc(o.t)+'</span>';

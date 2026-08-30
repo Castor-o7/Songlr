@@ -22,8 +22,8 @@ const src = (() => {
   return s.slice(i, j);
 })();
 
-const { grade, refTokens, hasRequiredWords, tokens } =
-  new Function(`${src}; return { grade, refTokens, hasRequiredWords, tokens };`)();
+const { grade, refTokens, hasRequiredWords, tokens, soundKey, langKey } =
+  new Function(`${src}; return { grade, refTokens, hasRequiredWords, tokens, soundKey, langKey };`)();
 
 let failed = 0;
 function check(name, got, want){
@@ -69,5 +69,18 @@ check("an unclosed bracket is just punctuation",
       JSON.stringify(refTokens("fa (Rome")),
       JSON.stringify([{w:"fa",opt:false},{w:"rome",opt:false}]));
 
+/* language-aware near misses: right to the ear, wrong on paper */
+const kindsL = (ref, hyp, lang) => grade(ref, hyp, lang).ops.map(o => o.k).join(" ");
+check("a silent final letter is a near miss in French",     kindsL("le toit", "le toi", "French"), "ok near");
+check("…but not when no language is known",                 kindsL("un beau chateau", "un bo chato"), "ok bad bad");
+check("eau and o sound alike",                              kindsL("un beau chateau", "un bo chato", "French"), "ok near near");
+check("nasal vowels fold together",                         kindsL("en avant", "an avent", "French"), "near near");
+check("b and v are one sound in Spanish",                   kindsL("la vaca", "la baca", "Spanish"), "ok near");
+check("ll and y are one sound in Spanish",                  kindsL("la calle", "la caye", "es"), "ok near");
+check("a word that sounds different is still wrong",        kindsL("le chat", "le chien", "French"), "ok bad");
+check("a sound-alike scores well but not perfectly",        grade("le toit", "le toi", "French").score > 0.85 && grade("le toit", "le toi", "French").score < 1, true);
+check("the mark says it sounded right",                     grade("un beau", "un bo", "French").ops[1].snd, true);
+check("an ordinary spelling wobble is not flagged as sound", !!grade("ville", "vile", "French").ops[0].snd, false);
+check("language names and codes both resolve",             [langKey("French"), langKey("fr-FR"), langKey("Spanish"), langKey("es"), langKey("German")].join(","), "fr,fr,es,es,");
 console.log(failed ? `\n${failed} failed` : "\nall passed");
 process.exit(failed ? 1 : 0);
