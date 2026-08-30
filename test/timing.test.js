@@ -10,7 +10,7 @@ const slice = (start, after) => {
 };
 const src = slice("const LIGATURES", "\nfunction lev(")
           + slice("const singWeight", "\n/* ===================== tiny helpers");
-const { fillTimings, linesFromText } = new Function(`${src}; return { fillTimings, linesFromText };`)();
+const { fillTimings, linesFromText, wordWindows } = new Function(`${src}; return { fillTimings, linesFromText, wordWindows };`)();
 
 let failed = 0;
 function check(name, got, want){
@@ -55,5 +55,15 @@ check("blank lines mark verses",
       linesFromText("one\ntwo\n\nthree\n\n\nfour  \n"), [{x:"one"},{x:"two"},{x:"three",brk:true},{x:"four",brk:true}]);
 check("a leading blank line is not a verse", linesFromText("\n\none\ntwo"), [{x:"one"},{x:"two"}]);
 
+{ const w = wordWindows("aa bb", 10, 16);
+  check("one window per word", w.length, 2);
+  check("the first word starts where the line starts", r1(w[0][0]), 10);
+  check("the last word ends where the line ends", r1(w[1][1]), 16);
+  check("windows overlap a little so nothing is clipped", w[0][1] > w[1][0], true);
+}
+{ const w = wordWindows("Très puissante (Rome)", 0, 6);
+  check("backing vocals get windows too, indexed like refTokens", w.length, 3);
+  check("a longer word gets a longer window", (w[1][1]-w[1][0]) > (w[0][1]-w[0][0]), true);
+}
 console.log(failed ? `\n${failed} failed` : "\nall passed");
 process.exit(failed ? 1 : 0);

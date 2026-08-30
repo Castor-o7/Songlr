@@ -307,6 +307,9 @@ label.field > span{display:block;font-size:13px;font-weight:600;margin-bottom:6p
 .diff .w.miss{color:var(--bad);background:var(--bad-bg);opacity:.85}
 .diff .w.extra{color:var(--ink-faint);text-decoration:line-through}
 .diff .w.skip{color:var(--ink-faint);opacity:.7;text-decoration:underline dotted;text-underline-offset:3px}
+.diff .w[data-i]{cursor:pointer}
+.diff .w[data-i]:hover{outline:1.5px solid currentColor;outline-offset:1px}
+.diff .w.playing{outline:1.5px solid var(--pen);outline-offset:1px}
 .truth{font-family:"IBM Plex Mono",monospace;font-size:16px;line-height:1.75;color:var(--ink);background:var(--ground);border-left:3px solid var(--ok);padding:10px 14px;border-radius:0 8px 8px 0}
 .legend{display:flex;gap:14px;font-size:11.5px;color:var(--ink-faint);flex-wrap:wrap}
 .legend span{display:flex;align-items:center;gap:5px}
@@ -770,14 +773,14 @@ function grade(ref, hyp){
     if(i>0 && j>0 && Math.abs(D[i][j] - (D[i-1][j-1]+cost(i-1,j-1))) < 1e-9){
       const s = sim(R[i-1],H[j-1]);
       if(opt[i-1]) optTaken++;             // you wrote it, so it counts for you
-      if(s===1){ ops.push({k:"ok", w:H[j-1]}); credit += 1; }
-      else if(s>=NEAR){ ops.push({k:"near", w:H[j-1], t:R[i-1]}); credit += s; }
-      else ops.push({k:"bad", w:H[j-1], t:R[i-1]});
+      if(s===1){ ops.push({k:"ok", w:H[j-1], i:i-1}); credit += 1; }
+      else if(s>=NEAR){ ops.push({k:"near", w:H[j-1], t:R[i-1], i:i-1}); credit += s; }
+      else ops.push({k:"bad", w:H[j-1], t:R[i-1], i:i-1});
       i--; j--;
     } else if(j>0 && Math.abs(D[i][j]-(D[i][j-1]+1))<1e-9){
       ops.push({k:"extra", w:H[j-1]}); j--;
     } else if(i>0){
-      ops.push({k: opt[i-1] ? "skip" : "miss", t:R[i-1]}); i--;
+      ops.push({k: opt[i-1] ? "skip" : "miss", t:R[i-1], i:i-1}); i--;
     } else {
       ops.push({k:"extra", w:H[j-1]}); j--;   // unreachable unless two costs tie
     }
@@ -927,6 +930,21 @@ function fillTimings(lines, duration){
     spread(0, first, Math.max(0, L[first].t - pace * need), L[first].t);
   }
   return L;
+}
+/* Where each word of a line falls, for hearing one word again: the line's
+   span split by the same weighting, with a little air either side so the
+   attack of the word is not clipped. Indexed like refTokens(line). */
+function wordWindows(line, from, to){
+  const words = refTokens(line).map(t => t.w);
+  const W = words.reduce((n,w) => n + w.length + 1, 0) || 1;
+  const pace = Math.max(0, to - from) / W;
+  const out = []; let acc = 0;
+  words.forEach(w => {
+    const a = from + acc * pace, b = a + (w.length + 1) * pace;
+    out.push([Math.max(from, a - 0.25), Math.min(to, b + 0.3)]);
+    acc += w.length + 1;
+  });
+  return out;
 }
 /* Lines from a block of text, one per line; a blank line marks a verse. */
 function linesFromText(text){
@@ -1955,6 +1973,21 @@ function checkLine(){
   paintRail(); paintHint(); coach("marked");
   showVerdict(S.results[i]);
 }
+/* Hear one word of the line again. Free: this is looking back at the answer,
+   not another listen before it. */
+function playWord(k, el){
+  const S=SESSION, s=S.song, i=S.i, line=s.lines[i], src=lineSource(S, i);
+  const words = refTokens(line.x);
+  if(!words[k]) return;
+  stopAll();
+  document.querySelectorAll(".diff .w.playing").forEach(x => x.classList.remove("playing"));
+  if(el) el.classList.add("playing");
+  const done = () => { if(el) el.classList.remove("playing"); };
+  if(src.kind==="tts") return speak(words[k].w, src.voice||"fr-FR", S.rate*0.8, done);
+  const off = src.offset || 0;
+  const [a, b] = wordWindows(line.x, line.t, lineEnd(s, i))[k];
+  playSegment(a + off, b + off, done);
+}
 function showVerdict(r){
   const S=SESSION, s=S.song, i=S.i, pct=r.pct, g=r, src=lineSource(S, i);
   const last = i >= s.lines.length-1;
@@ -1969,15 +2002,16 @@ function showVerdict(r){
     '<div class="verdict card" style="padding:20px">'
     + '<div class="verdict-head">'+head+'</div>'
     + (g.ops.length ? '<div class="diff">'+ g.ops.map(o=>{
-        if(o.k==="ok")    return '<span class="w ok">'+esc(o.w)+'</span>';
-        if(o.k==="near")  return '<span class="w near" title="you wrote it close">'+esc(o.w)+'</span>';
-        if(o.k==="bad")   return '<span class="w bad">'+esc(o.w)+'</span>';
+        const at = typeof o.i === "number" ? ' data-i="'+o.i+'"' : '';
+        if(o.k==="ok")    return '<span class="w ok"'+at+' title="hear this word">'+esc(o.w)+'</span>';
+        if(o.k==="near")  return '<span class="w near"'+at+' title="you wrote it close — tap to hear it">'+esc(o.w)+'</span>';
+        if(o.k==="bad")   return '<span class="w bad"'+at+' title="hear this word">'+esc(o.w)+'</span>';
         if(o.k==="extra") return '<span class="w extra">'+esc(o.w)+'</span>';
-        if(o.k==="skip")  return '<span class="w skip" title="backing vocal — you were not asked for it">'+esc(o.t)+'</span>';
-        return '<span class="w miss">'+esc(o.t)+'</span>';
+        if(o.k==="skip")  return '<span class="w skip"'+at+' title="backing vocal — you were not asked for it">'+esc(o.t)+'</span>';
+        return '<span class="w miss"'+at+' title="hear this word">'+esc(o.t)+'</span>';
       }).join("") + '</div>' : '')
     + '<div class="truth">'+esc(s.lines[i].x)+'</div>'
-    + (g.ops.length ? '<div class="legend"><span><i style="background:var(--ok)"></i>right</span>'
+    + (g.ops.length ? '<div class="legend"><span>tap a word to hear it</span><span><i style="background:var(--ok)"></i>right</span>'
     +   '<span><i style="background:var(--near)"></i>near miss</span>'
     +   '<span><i style="background:var(--bad)"></i>wrong or missed</span>'
     +   (g.ops.some(o=>o.k==="skip") ? '<span><i style="background:var(--ink-faint)"></i>not required</span>' : '')
@@ -1990,6 +2024,7 @@ function showVerdict(r){
         + '<span>shifts the whole song</span></div>' : '')
     + '</div>';
   document.getElementById("next").onclick = nextLine;
+  document.querySelectorAll(".diff .w[data-i]").forEach(el => el.onclick = () => playWord(+el.dataset.i, el));
   document.querySelectorAll("[data-nudge]").forEach(b=>{
     b.onclick = () => {
       src.offset = Math.round(((src.offset||0) + parseFloat(b.dataset.nudge))*10)/10;
