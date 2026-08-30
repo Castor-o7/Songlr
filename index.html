@@ -185,6 +185,24 @@ label.field > span{display:block;font-size:13px;font-weight:600;margin-bottom:6p
 .review-tile b{font-size:16px}
 .review-tile .go{margin-left:auto;color:var(--pen);font-weight:600;white-space:nowrap}
 .review-note{color:var(--ink-faint);font-size:13px;margin:-8px 0 20px}
+.hello{
+  display:flex;align-items:center;gap:22px;flex-wrap:wrap;margin-bottom:22px;padding:22px 26px;
+  background:linear-gradient(135deg, color-mix(in srgb, var(--pen) 16%, var(--paper)), var(--paper));
+  border:1px solid color-mix(in srgb, var(--pen) 40%, var(--edge));border-radius:14px;box-shadow:var(--shadow);
+}
+.hello .txt{flex:1;min-width:240px}
+.hello h2{font-size:24px;margin:0 0 4px}
+.hello p{margin:0;color:var(--ink-soft);font-size:15px;max-width:52ch}
+.hello .btn{white-space:nowrap}
+.coach{
+  display:flex;align-items:center;gap:12px;margin:-6px 0 18px;padding:10px 14px;font-size:14px;color:var(--ink);
+  background:color-mix(in srgb, var(--pen) 10%, var(--paper));border:1px solid color-mix(in srgb, var(--pen) 35%, var(--edge));border-radius:10px;
+}
+.coach .step{font-family:"IBM Plex Mono",monospace;font-size:11px;color:var(--pen);letter-spacing:.06em;white-space:nowrap}
+.coach .txt{flex:1}
+.coach button{background:none;border:0;color:var(--ink-faint);font-size:12.5px;padding:2px 4px;cursor:pointer;white-space:nowrap}
+.coach button:hover{color:var(--ink)}
+.coach:empty{display:none}
 .sheet .prompt .src{color:var(--ink-soft);margin-left:8px}
 .linerow .src{color:var(--ink-faint);font-size:11.5px;white-space:nowrap}
 
@@ -446,7 +464,7 @@ label.field > span{display:block;font-size:13px;font-weight:600;margin-bottom:6p
 
 /* ===================== storage ===================== */
 const KEY = "songlr.v1";
-const BLANK = { v:1, xp:0, days:[], badges:[], best:{}, plays:0, songs:[], review:{}, graduated:0 };
+const BLANK = { v:1, xp:0, days:[], badges:[], best:{}, plays:0, songs:[], review:{}, graduated:0, coached:false };
 let DB = load();
 
 function load(){
@@ -1136,6 +1154,12 @@ function viewLibrary(){
     + '<h1>What are we learning today?</h1>'
     + '<p>Songlr plays one line at a time and asks you to write down what you hear. You get three repeats per song — spend them wisely.</p></div>'
     + '</div>'
+    + (!DB.coached && !DB.plays
+        ? '<div class="hello"><div class="txt"><span class="eyebrow">First time here?</span>'
+          + '<h2>Your first line takes thirty seconds</h2>'
+          + '<p>Songlr plays one line, you write what you hear, and it marks you — kindly. Start with a spoken warm-up: nothing to set up, no video needed.</p></div>'
+          + '<button class="btn" id="helloBtn">Try a line →</button></div>'
+        : '')
     + (due.length
         ? '<button class="review-tile" id="reviewBtn"><span class="em">🔁</span>'
           + '<span><b>Review · '+due.length+(due.length===1?" line":" lines")+' due</b><br>'
@@ -1149,6 +1173,7 @@ function viewLibrary(){
 
   document.getElementById("addBtn").onclick = () => go("setup", {id:null});
   const rb = document.getElementById("reviewBtn"); if(rb) rb.onclick = startReview;
+  const hb = document.getElementById("helloBtn"); if(hb) hb.onclick = () => startSession("w-fr-1");
   document.querySelectorAll("[data-song]").forEach(b=>{
     b.onclick = () => {
       const s = getSong(b.dataset.song);
@@ -1761,6 +1786,7 @@ function viewPractice(){
     +   '<div class="repeats"><span>repeats</span><span class="pips" id="pips"></span></div>'
     +   '<div class="speed"><button data-rate="0.5">0.5×</button><button data-rate="0.75">0.75×</button><button data-rate="1">1×</button></div>'
     + '</div>'
+    + '<div class="coach" id="coach"></div>'
     + '<div class="sheet">'
     +   '<div class="prompt">Line <b id="lnum">1</b> of '+s.lines.length+' — write what you hear<span class="src" id="lsrc"></span></div>'
     +   '<div class="hintrow"><button type="button" id="hint"></button><button type="button" id="carry" hidden></button><span class="hint-text" id="hintText"></span></div>'
@@ -1790,8 +1816,25 @@ function viewPractice(){
   ta.addEventListener("keydown", e=>{
     if(e.key==="Enter" && !e.shiftKey){ e.preventDefault(); checkLine(); }
   });
-  paintRail(); paintPips(); paintHint(); paintSource(); ta.focus();
+  paintRail(); paintPips(); paintHint(); paintSource(); coach("start"); ta.focus();
   mountWrap(lineSource(S, 0));
+}
+/* A one-line guide that follows what you are doing, shown until you have
+   finished a song once (or say you have got it). Each step is the next thing
+   to press, nothing more: the screen should teach itself after that. */
+const COACH = {
+  start:  "Press <b>Play</b> and just listen. You can repeat a line three times per song.",
+  heard:  "Now write what you heard — spelling wobbles are forgiven — and press <b>Enter</b>.",
+  marked: "Green is right, yellow is close, red is missed. Next time you are stuck, try <b>Hint</b>.",
+  hinted: "Hints cost a little XP and give you the shape of the line, then its first letters."
+};
+function coach(step){
+  const el = document.getElementById("coach");
+  if(!el) return;
+  if(DB.coached){ el.innerHTML = ""; return; }
+  el.innerHTML = '<span class="step">TIP</span><span class="txt">'+COACH[step]+'</span>'
+               + '<button type="button" id="coachOff">Got it, hide tips</button>';
+  document.getElementById("coachOff").onclick = () => { DB.coached = true; save(); el.innerHTML = ""; };
 }
 /* In a review, say which song the line is from. */
 function paintSource(){
@@ -1820,6 +1863,7 @@ function playCurrent(){
   const charged = S.heard;                  // the first listen of a line is free
   if(charged && S.repeats<=0){ toast("No repeats left for this song"); return; }
   if(charged) { S.repeats--; paintPips(); }
+  if(!S.heard) coach("heard");
   S.heard = true;
   const wrap=document.querySelector(".player-wrap"); wrap && wrap.classList.add("playing");
   const label = () => {
@@ -1884,7 +1928,7 @@ function takeHint(){
   const rung = (S.hints[S.i]||0) + 1;
   S.hints[S.i] = rung;
   if(rung >= 3) return revealLine();
-  paintHint();
+  paintHint(); coach("hinted");
   document.getElementById("answer").focus();
 }
 /* Giving up on a line is allowed. What you had typed is still marked, so you
@@ -1908,7 +1952,7 @@ function checkLine(){
   const g = grade(s.lines[i].x, typed);
   const pct = Math.round(g.score*100);
   S.results[i] = { pct, ops:g.ops, typed, truth:s.lines[i].x, hint:S.hints[i]||0 };
-  paintRail(); paintHint();
+  paintRail(); paintHint(); coach("marked");
   showVerdict(S.results[i]);
 }
 function showVerdict(r){
@@ -1967,7 +2011,7 @@ function nextLine(){
   document.getElementById("verdict").innerHTML="";
   document.getElementById("lnum").textContent = S.i+1;
   document.getElementById("playLabel").textContent = "Play line "+(S.i+1);
-  paintRail(); paintHint(); paintSource(); followSource(); ta.focus();
+  paintRail(); paintHint(); paintSource(); followSource(); coach("start"); ta.focus();
   window.scrollTo({top:0,behavior:"smooth"});
 }
 
@@ -1985,6 +2029,7 @@ function finishSession(){
   const xp = Math.max(0, Math.round(score * (0.5 + s.lines.length*0.08)) + perfect*8 + S.repeats*12 - hintCost);
 
   DB.xp += xp;
+  DB.coached = true;              // one song through is the whole tour
   markDay();
   const day = today();
   let graduated = 0;
