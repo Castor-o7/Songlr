@@ -14,3 +14,6 @@ venv/
 
 # Local bug captures
 bug_screenshots/
+
+# A progress export dropped here for me to read
+songlr-backup.json
