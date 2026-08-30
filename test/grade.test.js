@@ -6,19 +6,19 @@
  * for a backing vocal as if it were a lyric, and docked you a word on every
  * line you got right.
  *
- * As in cue.test.js, the functions are lifted out of songlr.html so the page
+ * As in cue.test.js, the functions are lifted out of index.html so the page
  * stays a single file with no build step and no test hooks in it.
  */
 const fs = require("fs"), path = require("path");
 
-const PAGE  = path.join(__dirname, "..", "songlr.html");
+const PAGE  = path.join(__dirname, "..", "index.html");
 const START = "const LIGATURES";
 const AFTER = "\n/* ===================== levels & badges";
 
 const src = (() => {
   const s = fs.readFileSync(PAGE, "utf8");
   const i = s.indexOf(START), j = s.indexOf(AFTER, i);
-  if(i < 0 || j < 0) throw new Error("could not find the scoring section in songlr.html");
+  if(i < 0 || j < 0) throw new Error("could not find the scoring section in index.html");
   return s.slice(i, j);
 })();
 

@@ -2,7 +2,7 @@
  * Run with:  node test/timing.test.js
  */
 const fs = require("fs"), path = require("path");
-const page = fs.readFileSync(path.join(__dirname, "..", "songlr.html"), "utf8");
+const page = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
 const slice = (start, after) => {
   const i = page.indexOf(start), j = page.indexOf(after, i);
   if(i < 0 || j < 0) throw new Error("could not find " + start);

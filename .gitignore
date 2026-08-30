@@ -11,3 +11,6 @@ venv/
 .vscode/
 .idea/
 *.swp
+
+# Local bug captures
+bug_screenshots/

@@ -6,21 +6,21 @@
  * were wrong. The only way that surfaces is a score you did not deserve, so it
  * is worth a test rather than a listen.
  *
- * playSegment is lifted straight out of songlr.html and given a stub player,
+ * playSegment is lifted straight out of index.html and given a stub player,
  * which keeps the page a single file with no build step and no test hooks in
  * it. The cost is that renaming the function or the one after it breaks the
  * extraction below, loudly.
  */
 const fs = require("fs"), path = require("path");
 
-const PAGE = path.join(__dirname, "..", "songlr.html");
+const PAGE = path.join(__dirname, "..", "index.html");
 const START = "function playSegment(from, to, onEnd){";
 const AFTER = "\nfunction stopAll()";
 
 function extract(){
   const s = fs.readFileSync(PAGE, "utf8");
   const i = s.indexOf(START), j = s.indexOf(AFTER, i);
-  if(i < 0 || j < 0) throw new Error("could not find playSegment in songlr.html");
+  if(i < 0 || j < 0) throw new Error("could not find playSegment in index.html");
   return s.slice(i, j);
 }
 

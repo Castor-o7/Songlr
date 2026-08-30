@@ -1115,26 +1115,50 @@ function matchScore(c, want, dur){
   return { total: t*0.5 + a*0.2 + d*0.3 + (c.syncedLyrics ? 0.05 : 0), titleSim:t, gap };
 }
 
-async function api(path){
+/* Both lookups go straight from the browser to the source. YouTube's oEmbed
+   and LRCLIB both answer cross-origin requests, so the page needs no server
+   of its own and can live anywhere static files can — which is what lets it
+   sit on GitHub Pages. Only CORS-safelisted headers are sent, so there is no
+   preflight to fail. */
+async function getJSON(url){
   let r;
   try{
-    r = await fetch(path, {headers:{"Accept":"application/json"}});
+    r = await fetch(url, {headers:{"Accept":"application/json"}});
   }catch(e){
     const err = new Error("offline"); err.kind = "offline"; throw err;
   }
-  const j = await r.json().catch(()=>({error:"unreadable response"}));
-  if(j && j.error){
-    const err = new Error(j.error);
-    err.kind = /no network|timed out|upstream/.test(j.error) ? "upstream" : "api";
-    throw err;
+  if(!r.ok){
+    const err = new Error("HTTP " + r.status); err.kind = "http"; err.status = r.status; throw err;
   }
-  return j;
+  return r.json().catch(() => { const err = new Error("unreadable response"); err.kind = "api"; throw err; });
+}
+/* The video's title and channel. oEmbed answers 400 for an id it cannot
+   resolve and 401/403 for one the owner has locked down — a bad link, not a
+   bad connection, and the message has to say so. */
+async function fetchMeta(videoId){
+  const url = "https://www.youtube.com/oembed?" + new URLSearchParams({
+    url: "https://www.youtube.com/watch?v=" + videoId, format: "json" });
+  try{
+    const d = await getJSON(url);
+    return { title: String(d.title||"").trim(), author: String(d.author_name||"").trim() };
+  }catch(e){
+    if(e.kind === "http" && [400,401,403,404].includes(e.status)){
+      const err = new Error("that video is not available — check the link, or it may be private, deleted or region-locked");
+      err.kind = "api"; throw err;
+    }
+    throw e;
+  }
+}
+/* LRCLIB search: words, and timings when they exist. */
+async function fetchLyrics(params){
+  const rows = await getJSON("https://lrclib.net/api/search?" + new URLSearchParams(params));
+  return Array.isArray(rows) ? rows.slice(0, 12) : [];
 }
 function lookupProblem(e){
   if(e.kind === "offline")
-    return "Can't reach the local server. Is songlr.py still running in your terminal?";
-  if(e.kind === "upstream")
-    return "The server is running but couldn't reach the internet (" + e.message + ").";
+    return "Couldn't reach the internet — check your connection and try again.";
+  if(e.kind === "http")
+    return "The lyrics service answered with an error (" + e.message + "). Try again in a moment.";
   return "The lookup failed: " + e.message;
 }
 
@@ -1167,7 +1191,7 @@ async function lookUp(videoId){
   let meta = null;
   try{
     setMsg("Looking up the track…");
-    meta = await api("/api/meta?v=" + encodeURIComponent(videoId));
+    meta = await fetchMeta(videoId);
   }catch(e){
     S.phase = "error";
     S.msg = lookupProblem(e);
@@ -1183,11 +1207,10 @@ async function lookUp(videoId){
   setMsg("Searching the lyrics database…");
   let rows = [];
   try{
-    const qs = new URLSearchParams({track: want.track, artist: want.artist||""});
-    rows = (await api("/api/lyrics?" + qs)).results || [];
-    if(!rows.length){
-      rows = (await api("/api/lyrics?" + new URLSearchParams({q: [want.artist, want.track].filter(Boolean).join(" ")}))).results || [];
-    }
+    const byName = { track_name: want.track };
+    if(want.artist) byName.artist_name = want.artist;
+    rows = await fetchLyrics(byName);
+    if(!rows.length) rows = await fetchLyrics({ q: [want.artist, want.track].filter(Boolean).join(" ") });
   }catch(e){
     S.phase = "error"; S.msg = lookupProblem(e); return drawSetup();
   }

@@ -3,7 +3,7 @@
  */
 const fs = require("fs"), path = require("path");
 
-const PAGE = path.join(__dirname, "..", "songlr.html");
+const PAGE = path.join(__dirname, "..", "index.html");
 const page = fs.readFileSync(PAGE, "utf8");
 const slice = (start, after) => {
   const i = page.indexOf(start), j = page.indexOf(after, i);
