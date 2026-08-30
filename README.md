@@ -27,7 +27,7 @@ the YouTube player refuses a `null` origin, so serve it:
 python3 songlr.py
 ```
 
-That starts a tiny static server on http://127.0.0.1:8765 and opens it.
+Find Songlr at: https://castor-o7.github.io/Songlr/
 
 ## Tests
 
