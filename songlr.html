@@ -257,6 +257,13 @@ label.field > span{display:block;font-size:13px;font-weight:600;margin-bottom:6p
 #answer:focus{outline:none;box-shadow:none}
 .sheet-foot{display:flex;align-items:center;gap:12px;margin-top:14px;padding-top:14px;border-top:1px solid var(--edge)}
 .kbd{font-family:"IBM Plex Mono",monospace;font-size:11px;border:1px solid var(--edge);border-bottom-width:2px;border-radius:5px;padding:2px 6px;color:var(--ink-faint);background:var(--ground)}
+.hintrow{display:flex;align-items:center;gap:14px;flex-wrap:wrap;min-height:32px;margin-bottom:6px}
+.hintrow button{background:none;border:1px solid var(--edge);border-radius:99px;padding:4px 12px;font-size:12px;font-weight:500;color:var(--ink-soft);cursor:pointer;white-space:nowrap}
+.hintrow button:hover{border-color:var(--pen);color:var(--pen)}
+.hintrow button .cost{color:var(--ink-faint);font-family:"IBM Plex Mono",monospace;font-size:11px;margin-left:4px}
+.hintrow button:hover .cost{color:inherit}
+.hint-text{font:400 16px/32px "IBM Plex Mono",ui-monospace,monospace;letter-spacing:.12em;color:var(--ink-soft);white-space:pre-wrap;word-break:break-word}
+.hint-text:empty{display:none}
 
 /* feedback */
 .verdict{margin-top:20px;display:flex;flex-direction:column;gap:16px}
@@ -609,6 +616,28 @@ function grade(ref, hyp){
   return { score, ops };
 }
 
+/* ===================== hints ===================== */
+/* A ladder you climb one rung at a time when a line will not come: first the
+   shape of it — how many words, how long each — then the first letter of
+   every word, then the words themselves. Each rung costs a little of the
+   line's XP, and a line you had shown to you earns nothing, but the ladder is
+   never a dead end: you always get to move on.
+
+   The shapes come from the written line, not from norm(): accents and
+   apostrophes are part of what you are listening for, so "l'été" shows as
+   "l'___" and then "l'é__", never "lete". Bracketed backing vocals are left
+   out entirely, since they were never required of you. */
+const HINT_COST  = [0, 2, 6];                       // XP forgone, cumulative, at each rung
+const HINT_NAMES = ["shape", "first letters", "reveal"];
+function hintText(line, rung){
+  if(rung <= 0) return "";
+  const words = String(line).normalize("NFC")
+    .replace(/\([^()]*\)|\[[^\][]*\]/g, " ").trim().split(/\s+/).filter(Boolean);
+  if(rung >= 3) return words.join(" ");
+  return words.map(w => w.replace(/\p{L}+/gu, run =>
+    rung === 2 ? run[0] + "_".repeat(run.length-1) : "_".repeat(run.length))).join(" ");
+}
+
 /* ===================== levels & badges ===================== */
 const RANKS = [
   {at:0,    n:"Apprenti"},  {at:250,  n:"Élève"},
@@ -631,6 +660,8 @@ const BADGES = [
    has:d => Object.values(d.best).filter(b => b.score >= 75).length >= 3},
   {id:"solo",   em:"🚫", n:"Sans filet",        d:"Finish a song without using a single repeat.",
    has:d => Object.values(d.best).some(b => b.noRepeats)},
+  {id:"nohint", em:"🧠", n:"De tête",           d:"Finish a song without asking for a single hint.",
+   has:d => Object.values(d.best).some(b => b.noHints)},
   {id:"ninety", em:"🏅", n:"Quasi parfait",     d:"Score 90% or better on any song.",
    has:d => Object.values(d.best).some(b => b.score >= 90)},
   {id:"ten",    em:"🎼", n:"Dix titres",        d:"Finish ten songs.",
@@ -1353,7 +1384,7 @@ let SESSION = null;
 function startSession(id){
   const s = getSong(id);
   if(!s || !s.lines.length) return go("setup",{id});
-  SESSION = { song:s, i:0, repeats:3, heard:false, results:[], rate:1, revealed:false, playing:false };
+  SESSION = { song:s, i:0, repeats:3, heard:false, results:[], hints:[], rate:1, revealed:false, playing:false };
   go("practice");
 }
 
@@ -1381,6 +1412,7 @@ function viewPractice(){
     + '</div>'
     + '<div class="sheet">'
     +   '<div class="prompt">Line <b id="lnum">1</b> of '+s.lines.length+' — write what you hear</div>'
+    +   '<div class="hintrow"><button type="button" id="hint"></button><span class="hint-text" id="hintText"></span></div>'
     +   '<textarea id="answer" rows="2" spellcheck="false" autocomplete="off" placeholder="…"></textarea>'
     +   '<div class="sheet-foot">'
     +     '<button class="btn" id="check">Check line</button>'
@@ -1392,6 +1424,7 @@ function viewPractice(){
 
   $("#quit").onclick = () => { stopAll(); go("library"); };
   $("#check").onclick = checkLine;
+  $("#hint").onclick = takeHint;
   $("#play").onclick = playCurrent;
   const veil=$("#veil");
   if(veil) $("#showVid").onclick = () => veil.classList.toggle("off");
@@ -1407,7 +1440,7 @@ function viewPractice(){
   ta.addEventListener("keydown", e=>{
     if(e.key==="Enter" && !e.shiftKey){ e.preventDefault(); checkLine(); }
   });
-  paintRail(); paintPips(); ta.focus();
+  paintRail(); paintPips(); paintHint(); ta.focus();
 
   if(s.kind==="yt"){
     mountPlayer(s.yt, "ytbox").then(()=>{ try{player.setPlaybackRate(S.rate)}catch(e){} })
@@ -1457,6 +1490,40 @@ function playCurrent(){
   }
   label();
 }
+/* The button names the next rung and its price; the text above the answer
+   shows the rung you are on. Both go away once the line is answered. */
+function paintHint(){
+  const S=SESSION, rung=S.hints[S.i]||0;
+  const btn=document.getElementById("hint"), txt=document.getElementById("hintText");
+  if(!btn) return;
+  txt.textContent = hintText(S.song.lines[S.i].x, rung);
+  if(rung >= 3 || S.results[S.i]){ btn.hidden = true; return; }
+  btn.hidden = false;
+  btn.innerHTML = rung === 2
+    ? 'Reveal the line <span class="cost">no credit</span>'
+    : 'Hint · '+HINT_NAMES[rung]+' <span class="cost">−'+(HINT_COST[rung+1]-HINT_COST[rung])+' xp</span>';
+}
+function takeHint(){
+  const S=SESSION;
+  if(S.results[S.i]) return;
+  if(!S.heard){ toast("Listen to the line first — the hint will still be there"); return; }
+  const rung = (S.hints[S.i]||0) + 1;
+  S.hints[S.i] = rung;
+  if(rung >= 3) return revealLine();
+  paintHint();
+  document.getElementById("answer").focus();
+}
+/* Giving up on a line is allowed. What you had typed is still marked, so you
+   can see how close you were, but the line earns nothing. */
+function revealLine(){
+  const S=SESSION, s=S.song, i=S.i;
+  stopAll();
+  const typed = document.getElementById("answer").value;
+  const ops = typed.trim() ? grade(s.lines[i].x, typed).ops : [];
+  S.results[i] = { pct:0, ops, typed, truth:s.lines[i].x, hint:3, revealed:true };
+  paintRail(); paintHint();
+  showVerdict(S.results[i]);
+}
 function checkLine(){
   const S=SESSION, s=S.song, i=S.i;
   const btn = document.getElementById("check");
@@ -1466,27 +1533,36 @@ function checkLine(){
   stopAll();
   const g = grade(s.lines[i].x, typed);
   const pct = Math.round(g.score*100);
-  S.results[i] = { pct, ops:g.ops, typed, truth:s.lines[i].x };
-  paintRail();
+  S.results[i] = { pct, ops:g.ops, typed, truth:s.lines[i].x, hint:S.hints[i]||0 };
+  paintRail(); paintHint();
+  showVerdict(S.results[i]);
+}
+function showVerdict(r){
+  const S=SESSION, s=S.song, i=S.i, pct=r.pct, g=r;
   const last = i >= s.lines.length-1;
+  const head = r.revealed
+    ? '<span class="verdict-score" style="color:var(--ink-faint)">—</span>'
+      + '<span class="verdict-word" style="color:var(--ink-faint)">Révélé · no credit for this line</span>'
+    : '<span class="verdict-score" style="color:'+scoreColor(pct)+'">'+pct+'<span style="font-size:.4em">%</span></span>'
+      + '<span class="verdict-word" style="color:'+scoreColor(pct)+'">'+verdictWord(pct)+'</span>'
+      + (r.hint ? '<span class="note">with a hint · −'+HINT_COST[r.hint]+' xp</span>' : '');
   document.getElementById("verdict").innerHTML =
     '<div class="verdict card" style="padding:20px">'
-    + '<div class="verdict-head"><span class="verdict-score" style="color:'+scoreColor(pct)+'">'+pct+'<span style="font-size:.4em">%</span></span>'
-    + '<span class="verdict-word" style="color:'+scoreColor(pct)+'">'+verdictWord(pct)+'</span></div>'
-    + '<div class="diff">'+ g.ops.map(o=>{
+    + '<div class="verdict-head">'+head+'</div>'
+    + (g.ops.length ? '<div class="diff">'+ g.ops.map(o=>{
         if(o.k==="ok")    return '<span class="w ok">'+esc(o.w)+'</span>';
         if(o.k==="near")  return '<span class="w near" title="you wrote it close">'+esc(o.w)+'</span>';
         if(o.k==="bad")   return '<span class="w bad">'+esc(o.w)+'</span>';
         if(o.k==="extra") return '<span class="w extra">'+esc(o.w)+'</span>';
         if(o.k==="skip")  return '<span class="w skip" title="backing vocal — you were not asked for it">'+esc(o.t)+'</span>';
         return '<span class="w miss">'+esc(o.t)+'</span>';
-      }).join("") + '</div>'
+      }).join("") + '</div>' : '')
     + '<div class="truth">'+esc(s.lines[i].x)+'</div>'
-    + '<div class="legend"><span><i style="background:var(--ok)"></i>right</span>'
+    + (g.ops.length ? '<div class="legend"><span><i style="background:var(--ok)"></i>right</span>'
     +   '<span><i style="background:var(--near)"></i>near miss</span>'
     +   '<span><i style="background:var(--bad)"></i>wrong or missed</span>'
     +   (g.ops.some(o=>o.k==="skip") ? '<span><i style="background:var(--ink-faint)"></i>not required</span>' : '')
-    +   '</div>'
+    +   '</div>' : '')
     + '<div style="display:flex;gap:10px;margin-top:4px"><button class="btn" id="next">'+(last?"See your score":"Next line →")+'</button></div>'
     + (s.kind==="yt" ? '<div class="nudge"><span>Audio drifting?</span>'
         + '<button data-nudge="-0.4">−0.4s</button>'
@@ -1504,7 +1580,7 @@ function checkLine(){
       toast("Whole song shifted "+(s.offset>=0?"+":"")+s.offset.toFixed(1)+"s");
     };
   });
-  btn.disabled = true;
+  document.getElementById("check").disabled = true;
   document.getElementById("next").focus();
 }
 function nextLine(){
@@ -1516,7 +1592,7 @@ function nextLine(){
   document.getElementById("verdict").innerHTML="";
   document.getElementById("lnum").textContent = S.i+1;
   document.getElementById("playLabel").textContent = "Play line "+(S.i+1);
-  paintRail(); ta.focus();
+  paintRail(); paintHint(); ta.focus();
   window.scrollTo({top:0,behavior:"smooth"});
 }
 
@@ -1525,9 +1601,13 @@ function finishSession(){
   stopAll();
   const pcts = S.results.map(r=>r?r.pct:0);
   const score = Math.round(pcts.reduce((a,b)=>a+b,0)/pcts.length);
-  const perfect = pcts.filter(p=>p===100).length;
+  const perfect = S.results.filter(r=>r && r.pct===100 && !r.hint).length;   // not with the first letters given
   const noRepeats = S.repeats===3;
-  const xp = Math.round(score * (0.5 + s.lines.length*0.08)) + perfect*8 + S.repeats*12;
+  /* Rungs one and two are paid for here; a revealed line already scored zero,
+     which is the whole of its price. */
+  const hintCost = S.results.reduce((n,r)=> n + HINT_COST[Math.min((r&&r.hint)||0, 2)], 0);
+  const hints = S.results.reduce((n,r)=> n + ((r&&r.hint)||0), 0);
+  const xp = Math.max(0, Math.round(score * (0.5 + s.lines.length*0.08)) + perfect*8 + S.repeats*12 - hintCost);
 
   DB.xp += xp;
   DB.plays += 1;
@@ -1540,11 +1620,12 @@ function finishSession(){
     title: s.title, artist: s.artist||"", lang: s.lang||"—",
     perfectLines: Math.max(perfect, prev?(prev.perfectLines||0):0),
     noRepeats: noRepeats || !!(prev && prev.noRepeats),
+    noHints: hints===0 || !!(prev && prev.noHints),
     date: today()
   };
   const gained = newBadges();
   save();
-  SESSION.summary = { score, xp, perfect, noRepeats, isBest, gained };
+  SESSION.summary = { score, xp, perfect, noRepeats, hints, isBest, gained };
   go("results");
 }
 
@@ -1559,13 +1640,14 @@ function viewResults(){
     +   '<div class="stat"><b>+'+sum.xp+'</b><span>xp earned</span></div>'
     +   '<div class="stat"><b>'+sum.perfect+'/'+s.lines.length+'</b><span>perfect lines</span></div>'
     +   '<div class="stat"><b>'+(3-S.repeats)+'</b><span>repeats used</span></div>'
+    +   '<div class="stat"><b>'+sum.hints+'</b><span>hints taken</span></div>'
     + '</div>'
     + (sum.gained.length ? '<div class="badge-pop">'+ sum.gained.map((b,i)=>
         '<div class="badge-new" style="animation-delay:'+(i*0.12)+'s"><span class="em" style="font-size:26px">'+b.em+'</span>'
         +'<span><b>Badge unlocked — '+esc(b.n)+'</b><br><span class="note">'+esc(b.d)+'</span></span></div>').join("")+'</div>' : '')
     + '<div class="linelist">'
     + S.results.map((r,i)=>
-        '<div class="linerow"><span class="pct" style="color:'+scoreColor(r.pct)+'">'+r.pct+'%</span>'
+        '<div class="linerow"><span class="pct" style="color:'+(r.revealed?"var(--ink-faint)":scoreColor(r.pct))+'">'+(r.revealed?"seen":r.pct+"%")+'</span>'
         +'<span class="bar"><i style="width:'+r.pct+'%;background:'+scoreColor(r.pct)+'"></i></span>'
         +'<span class="txt">'+esc(r.truth)+'</span></div>').join("")
     + '</div>'
