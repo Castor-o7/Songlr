@@ -1608,7 +1608,7 @@ function viewPractice(){
     + '</div>'
     + '<div class="sheet">'
     +   '<div class="prompt">Line <b id="lnum">1</b> of '+s.lines.length+' — write what you hear<span class="src" id="lsrc"></span></div>'
-    +   '<div class="hintrow"><button type="button" id="hint"></button><span class="hint-text" id="hintText"></span></div>'
+    +   '<div class="hintrow"><button type="button" id="hint"></button><button type="button" id="carry" hidden></button><span class="hint-text" id="hintText"></span></div>'
     +   '<textarea id="answer" rows="2" spellcheck="false" autocomplete="off" placeholder="…"></textarea>'
     +   '<div class="sheet-foot">'
     +     '<button class="btn" id="check">Check line</button>'
@@ -1621,6 +1621,7 @@ function viewPractice(){
   $("#quit").onclick = () => { stopAll(); go("library"); };
   $("#check").onclick = checkLine;
   $("#hint").onclick = takeHint;
+  $("#carry").onclick = carryLine;
   $("#play").onclick = playCurrent;
   document.querySelectorAll("[data-rate]").forEach(b=>{
     b.setAttribute("aria-pressed", String(+b.dataset.rate === S.rate));
@@ -1685,6 +1686,26 @@ function playCurrent(){
   }
   label();
 }
+/* A chorus comes round again. If this line repeats one you have already
+   got right this session, you may carry that score forward rather than type
+   it a fourth time. Returns the index of the earlier line, or -1. */
+function repeatOf(S, i){
+  const k = norm(S.song.lines[i].x);
+  for(let j=0; j<i; j++){
+    const r = S.results[j];
+    if(r && r.pct >= REVIEW_PASS && !r.revealed && norm(S.song.lines[j].x) === k) return j;
+  }
+  return -1;
+}
+function carryLine(){
+  const S=SESSION, s=S.song, i=S.i, j=repeatOf(S, i);
+  if(j < 0 || S.results[i]) return;
+  stopAll();
+  const r = S.results[j];
+  S.results[i] = { pct:r.pct, ops:r.ops, typed:r.typed, truth:s.lines[i].x, hint:0, carried:true, from:j };
+  paintRail(); paintHint();
+  showVerdict(S.results[i]);
+}
 /* The button names the next rung and its price; the text above the answer
    shows the rung you are on. Both go away once the line is answered. */
 function paintHint(){
@@ -1692,6 +1713,9 @@ function paintHint(){
   const btn=document.getElementById("hint"), txt=document.getElementById("hintText");
   if(!btn) return;
   txt.textContent = hintText(S.song.lines[S.i].x, rung);
+  const carry = document.getElementById("carry"), j = S.results[S.i] ? -1 : repeatOf(S, S.i);
+  carry.hidden = j < 0;
+  if(j >= 0) carry.innerHTML = 'Same as line '+(j+1)+' <span class="cost">carry your '+S.results[j].pct+'%</span>';
   if(rung >= 3 || S.results[S.i]){ btn.hidden = true; return; }
   btn.hidden = false;
   btn.innerHTML = rung === 2
@@ -1740,7 +1764,8 @@ function showVerdict(r){
       + '<span class="verdict-word" style="color:var(--ink-faint)">Révélé · no credit for this line</span>'
     : '<span class="verdict-score" style="color:'+scoreColor(pct)+'">'+pct+'<span style="font-size:.4em">%</span></span>'
       + '<span class="verdict-word" style="color:'+scoreColor(pct)+'">'+verdictWord(pct)+'</span>'
-      + (r.hint ? '<span class="note">with a hint · −'+HINT_COST[r.hint]+' xp</span>' : '');
+      + (r.hint ? '<span class="note">with a hint · −'+HINT_COST[r.hint]+' xp</span>' : '')
+      + (r.carried ? '<span class="note">carried from line '+(r.from+1)+'</span>' : '');
   document.getElementById("verdict").innerHTML =
     '<div class="verdict card" style="padding:20px">'
     + '<div class="verdict-head">'+head+'</div>'
@@ -1796,7 +1821,7 @@ function finishSession(){
   stopAll();
   const pcts = S.results.map(r=>r?r.pct:0);
   const score = Math.round(pcts.reduce((a,b)=>a+b,0)/pcts.length);
-  const perfect = S.results.filter(r=>r && r.pct===100 && !r.hint).length;   // not with the first letters given
+  const perfect = S.results.filter(r=>r && r.pct===100 && !r.hint && !r.carried).length;   // earned here, unaided
   const noRepeats = S.repeats===3;
   /* Rungs one and two are paid for here; a revealed line already scored zero,
      which is the whole of its price. */
@@ -1861,7 +1886,7 @@ function viewResults(){
         '<div class="linerow"><span class="pct" style="color:'+(r.revealed?"var(--ink-faint)":scoreColor(r.pct))+'">'+(r.revealed?"seen":r.pct+"%")+'</span>'
         +'<span class="bar"><i style="width:'+r.pct+'%;background:'+scoreColor(r.pct)+'"></i></span>'
         +'<span class="txt">'+esc(r.truth)+'</span>'
-        +(s.lines[i].src ? '<span class="src">'+esc(s.lines[i].src.title)+'</span>' : '')+'</div>').join("")
+        +(s.lines[i].src ? '<span class="src">'+esc(s.lines[i].src.title)+'</span>' : r.carried ? '<span class="src">carried</span>' : '')+'</div>').join("")
     + '</div>'
     + '<div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">'
     +   (sum.review ? (reviewLines().length ? '<button class="btn" id="again">Review more</button>' : '')
